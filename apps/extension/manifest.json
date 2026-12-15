@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Digital Twin — AI Social Networking Copilot",
+  "version": "0.1.0",
+  "description": "DOM-first AI Digital Twin copilot for high-signal networking on X and LinkedIn.",
+  "permissions": ["sidePanel", "storage", "alarms", "activeTab", "scripting"],
+  "host_permissions": [
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "https://www.linkedin.com/*",
+    "http://localhost:3000/*"
+  ],
+  "action": {
+    "default_title": "Open Digital Twin Copilot"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*",
+        "https://www.linkedin.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

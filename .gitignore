@@ -1,0 +1,33 @@
+# Dependencies & Virtual Environments
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Build & Test Outputs
+dist/
+.next/
+out/
+*.tsbuildinfo
+.pytest_cache/
+.ruff_cache/
+coverage/
+
+# Environment & Secrets (keep template only)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+*.pem
+*.key
+
+# Local Databases & Supabase Local State
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.dump
+.supabase/
+supabase/.temp/

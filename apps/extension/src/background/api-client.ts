@@ -1,0 +1,123 @@
+import type {
+  ActionLogPayload,
+  DraftResult,
+  NormalizedSocialItem,
+  PlatformId,
+} from '@digital-twin/shared';
+import { scoreAndDraftMock } from './mock-triage.ts';
+
+export interface ExtensionSettings {
+  apiBaseUrl: string;
+  authToken: string;
+  refreshToken?: string;
+  minScore: number;
+}
+
+export class ApiAuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiAuthError';
+  }
+}
+
+export function parseTokenInput(raw: string): { authToken: string; refreshToken?: string } {
+  const trimmed = raw.trim();
+  if (trimmed.includes('::')) {
+    const [access, refresh] = trimmed.split('::', 2);
+    return { authToken: access.trim(), refreshToken: refresh?.trim() || undefined };
+  }
+  return { authToken: trimmed };
+}
+
+export async function loginRemote(
+  apiBaseUrl: string,
+  email: string,
+  password: string,
+): Promise<{ authToken: string; refreshToken: string }> {
+  const base = apiBaseUrl.replace(/\/$/, '');
+  const res = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { detail?: string };
+    throw new Error(body.detail || `Login failed (${res.status})`);
+  }
+  const data = (await res.json()) as { accessToken: string; refreshToken: string };
+  return { authToken: data.accessToken, refreshToken: data.refreshToken };
+}
+
+export async function refreshAuthSession(
+  apiBaseUrl: string,
+  refreshToken: string,
+): Promise<{ authToken: string; refreshToken: string } | null> {
+  if (!apiBaseUrl || !refreshToken) return null;
+  const base = apiBaseUrl.replace(/\/$/, '');
+  const res = await fetch(`${base}/api/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken }),
+  }).catch(() => null);
+  if (!res?.ok) return null;
+  const data = (await res.json()) as { accessToken?: string; refreshToken?: string };
+  if (!data.accessToken) return null;
+  return { authToken: data.accessToken, refreshToken: data.refreshToken || refreshToken };
+}
+
+export async function processBatchWithFallback(
+  items: readonly NormalizedSocialItem[],
+  settings: ExtensionSettings,
+): Promise<DraftResult[]> {
+  if (!settings.apiBaseUrl || !settings.authToken) {
+    return scoreAndDraftMock(items, settings.minScore);
+  }
+  const base = settings.apiBaseUrl.replace(/\/$/, '');
+  const res = await fetch(`${base}/api/agent/process-batch`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.authToken}`,
+    },
+    body: JSON.stringify({ items, minScore: settings.minScore }),
+  });
+  if (res.status === 401) {
+    throw new ApiAuthError('API 401: Invalid or expired token');
+  }
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`API ${res.status}: ${detail.slice(0, 140) || 'process-batch failed'}`);
+  }
+  const data = (await res.json()) as { drafts?: DraftResult[] };
+  return data.drafts ?? [];
+}
+
+export async function logActionRemote(
+  payload: ActionLogPayload,
+  settings: ExtensionSettings,
+): Promise<void> {
+  if (!settings.apiBaseUrl || !settings.authToken) return;
+  const base = settings.apiBaseUrl.replace(/\/$/, '');
+  await fetch(`${base}/api/agent/log-action`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.authToken}`,
+    },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
+export async function fetchSelectorOverrides(
+  apiBaseUrl: string,
+): Promise<Partial<Record<PlatformId, Record<string, string>>>> {
+  if (!apiBaseUrl) return {};
+  const base = apiBaseUrl.replace(/\/$/, '');
+  const res = await fetch(`${base}/api/config/selectors`);
+  if (!res.ok) return {};
+  const data = (await res.json()) as Record<string, { selectors?: Record<string, string> }>;
+  const out: Partial<Record<PlatformId, Record<string, string>>> = {};
+  if (data.x?.selectors) out.x = data.x.selectors;
+  if (data.linkedin?.selectors) out.linkedin = data.linkedin.selectors;
+  return out;
+}
