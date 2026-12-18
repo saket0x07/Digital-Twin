@@ -1,4 +1,5 @@
 import asyncio
+import re
 from typing import Any
 from app.models import (
     DEFAULT_BANNED_PHRASES,
@@ -187,7 +188,7 @@ async def draft_batch(
         }
         for i, ((it, _tr, chunks), (cites, vis)) in enumerate(zip(kept, enriched, strict=True))
     ]
-    res = await llm.complete_json("draft", system, str(payload))
+    res = await llm.complete_json("draft", system, str(payload), max_tokens=700)
     rows = res.get("drafts") or res.get("replies") or []
     by_id: dict[str, dict] = {}
     for pos, d in enumerate(rows):
@@ -224,3 +225,80 @@ async def draft_batch(
             )
         )
     return out
+
+
+_EXTERNAL_URL_RE = re.compile(r"https?://(?!(?:x|twitter|pic\.x|t)\.com)\S+", re.IGNORECASE)
+
+
+async def process_single_item(
+    item: NormalizedSocialItem,
+    goals: str,
+    rag_chunks: list[str],
+    voice: VoiceFingerprint,
+    llm: LLMRouter,
+    search_svc: SearchService,
+    min_score: int = 1,
+) -> DraftResult | None:
+    has_ext_url = bool(_EXTERNAL_URL_RE.search(item.text))
+    has_media = len(item.media) > 0
+
+    # Fast single-pass path: simple text posts skip separate triage + search + vision roundtrips
+    if min_score <= 2 and not has_ext_url and not has_media:
+        banned = list(dict.fromkeys([*DEFAULT_BANNED_PHRASES, *voice.bannedPhrases]))
+        platform_rule = (
+            "Punchy, direct, under 200 chars."
+            if item.platform == "x" and not item.isDM
+            else "Structured professional reply with clean paragraph breaks."
+        )
+        dm_rule = (
+            "DM: synthesize prior turns and end with an open-ended follow-up question."
+            if item.isDM
+            else ""
+        )
+        bullet_rule = (
+            "Include summaryBullets (2 concise strings)"
+            if len(item.text) > 160
+            else "summaryBullets: null"
+        )
+        system = (
+            f"Score relevance 1-10 for goals ({goals or 'AI engineering, startups'}) and draft a reply in user's exact voice.\n"
+            f"Voice: {voice.model_dump(exclude={'bannedPhrases'})}\n"
+            f"FORBIDDEN WORDS: {banned}\n"
+            f"{platform_rule} {dm_rule} {bullet_rule}\n"
+            "Return JSON {\"score\": int, \"draftText\": str, \"summaryBullets\": [str, str] | null, \"isControversialOrMeme\": bool}."
+        )
+        context = {
+            "author": item.author,
+            "text": item.text[:600],
+            "isDM": item.isDM,
+            "dmHistory": [d.model_dump() for d in (item.dmHistory or [])],
+            "knowledgeBase": rag_chunks[:3],
+        }
+        res = await llm.complete_json("triage", system, str(context), max_tokens=220)
+        score = max(1, min(10, int(res.get("score", 5))))
+        if score < min_score:
+            return None
+        raw_b = res.get("summaryBullets")
+        bullets = (
+            (str(raw_b[0]), str(raw_b[1]))
+            if isinstance(raw_b, list) and len(raw_b) == 2
+            else None
+        )
+        draft_text = str(res.get("draftText", "")).strip()
+        if not draft_text:
+            return None
+        return DraftResult(
+            itemId=item.id,
+            platform=item.platform,
+            score=score,
+            summaryBullets=bullets,
+            searchCitations=[],
+            draftText=draft_text,
+            confidence=score,
+            isControversialOrMeme=bool(res.get("isControversialOrMeme", False)),
+        )
+
+    triages = await triage_items([item], goals, llm)
+    return await draft_for_item(
+        item, triages[0], rag_chunks, voice, llm, search_svc, min_score=min_score
+    )

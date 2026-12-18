@@ -2,6 +2,18 @@ import httpx
 from app.config import Settings
 from app.models import SearchCitation
 
+_SEARCH_HTTP: httpx.AsyncClient | None = None
+
+
+def _get_search_http() -> httpx.AsyncClient:
+    global _SEARCH_HTTP
+    if _SEARCH_HTTP is None or _SEARCH_HTTP.is_closed:
+        _SEARCH_HTTP = httpx.AsyncClient(
+            timeout=6.0,
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+        )
+    return _SEARCH_HTTP
+
 
 class SearchService:
     """Conditional search via Tavily API with automatic SearXNG fallback."""
@@ -14,8 +26,7 @@ class SearchService:
         if not query.strip():
             return []
 
-        owns_client = self.http is None
-        client = self.http or httpx.AsyncClient(timeout=8.0)
+        client = self.http or _get_search_http()
         try:
             if self.settings.tavily_api_key:
                 try:
@@ -27,9 +38,6 @@ class SearchService:
             return await self._search_searxng(client, query, max_results)
         except Exception:
             return []
-        finally:
-            if owns_client:
-                await client.aclose()
 
     async def _search_tavily(
         self, client: httpx.AsyncClient, query: str, max_results: int

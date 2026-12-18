@@ -3,6 +3,7 @@ from supabase import Client
 from app.auth import get_current_user_id, get_supabase_admin
 from app.config import Settings, get_settings
 from app.models import VoiceFingerprint, VoiceIngestRequest
+from app.routers.agent import invalidate_profile_cache
 from app.services.ingest import (
     chunk_text,
     extract_resume_text,
@@ -86,6 +87,7 @@ async def ingest_knowledge(
             db.table("knowledge_chunks").insert(rows).execute()
             total_chunks += len(rows)
 
+    invalidate_profile_cache(user_id)
     return {"sourcesIngested": len(sources), "chunksStored": total_chunks}
 
 
@@ -109,4 +111,5 @@ async def ingest_voice(
         },
         on_conflict="user_id,platform",
     ).execute()
+    invalidate_profile_cache(user_id)
     return fp

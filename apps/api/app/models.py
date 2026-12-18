@@ -81,6 +81,16 @@ class BatchProcessResponse(BaseModel):
     droppedCount: int
 
 
+class SingleProcessRequest(BaseModel):
+    item: NormalizedSocialItem
+    minScore: int = Field(default=1, ge=1, le=10)
+
+
+class SingleProcessResponse(BaseModel):
+    draft: DraftResult | None = None
+    dropped: bool = False
+
+
 class VoiceIngestRequest(BaseModel):
     platform: Literal["x", "linkedin", "global"] = "global"
     samples: list[str] = Field(min_length=3, max_length=30)

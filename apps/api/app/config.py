@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     searxng_base_url: str = "http://localhost:8080"
     jina_reader_base_url: str = "https://r.jina.ai"
 
+    allowed_origins: str = "*"
+    rate_limit_per_min: int = 30
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,4 +1,5 @@
 import pytest
+from fastapi import HTTPException
 from app.config import Settings
 from app.models import (
     DmTurn,
@@ -8,8 +9,9 @@ from app.models import (
     TriageResult,
     VoiceFingerprint,
 )
+from app.routers.agent import enforce_rate_limit
 from app.services.llm_router import LLMRouter
-from app.services.orchestrator import draft_batch, draft_for_item, triage_items
+from app.services.orchestrator import draft_batch, draft_for_item, process_single_item, triage_items
 from app.services.search import SearchService
 
 
@@ -18,7 +20,7 @@ class RecordingLLM(LLMRouter):
         super().__init__(Settings(openrouter_api_key="stub"))
         self.calls: list[str] = []
 
-    async def complete_json(self, tier, system_prompt, user_content):
+    async def complete_json(self, tier, system_prompt, user_content, max_tokens=260):
         self.calls.append(tier)
         if tier == "triage":
             return {
@@ -134,7 +136,7 @@ async def test_draft_batch_generates_customized_reply_for_every_kept_post():
         def __init__(self):
             super().__init__(Settings(openrouter_api_key="stub"))
 
-        async def complete_json(self, tier, system_prompt, user_content):
+        async def complete_json(self, tier, system_prompt, user_content, max_tokens=260):
             return {
                 "drafts": [
                     {"itemId": "p1", "draftText": "Reply for p1", "summaryBullets": None, "confidence": 8},
@@ -171,3 +173,44 @@ async def test_draft_batch_generates_customized_reply_for_every_kept_post():
     out = await draft_batch(kept, VoiceFingerprint(), BatchLLM(), StubSearch())
     assert [d.itemId for d in out] == ["p1", "p2"]
     assert [d.draftText for d in out] == ["Reply for p1", "Reply for p2"]
+
+
+@pytest.mark.asyncio
+async def test_process_single_item_uses_one_fast_call_for_simple_tweets():
+    class CountingLLM(LLMRouter):
+        def __init__(self):
+            super().__init__(Settings(_env_file=None, openrouter_api_key="stub"))
+            self.tiers: list[str] = []
+
+        async def complete_json(self, tier, system_prompt, user_content, max_tokens=260):
+            self.tiers.append(tier)
+            return {
+                "score": 4,
+                "draftText": "hey! building RAG & agent evals — let's connect!",
+                "summaryBullets": None,
+                "isControversialOrMeme": False,
+            }
+
+    llm = CountingLLM()
+    search = StubSearch()
+    simple = NormalizedSocialItem(
+        id="fast-1",
+        platform="x",
+        url="https://x.com/u/status/1",
+        author="Dev",
+        text="If you're in AI, let's connect!",
+        capturedAt="2026-12-17T10:00:00Z",
+    )
+    draft = await process_single_item(simple, "AI engineering", ["Built RAG"], VoiceFingerprint(), llm, search, min_score=1)
+    assert draft is not None
+    assert draft.draftText.startswith("hey!")
+    assert llm.tiers == ["triage"]  # Single fast LLM call, zero extra roundtrips
+    assert search.queries == []
+
+
+def test_rate_limiter_blocks_excess_requests():
+    enforce_rate_limit("user-rl-test", 2)
+    enforce_rate_limit("user-rl-test", 2)
+    with pytest.raises(HTTPException) as exc:
+        enforce_rate_limit("user-rl-test", 2)
+    assert exc.value.status_code == 429

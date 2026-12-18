@@ -49,7 +49,7 @@ async def test_voice_fingerprint_enforces_default_banned_phrases():
         def __init__(self):
             super().__init__(Settings(openrouter_api_key="stub"))
 
-        async def complete_json(self, tier, system_prompt, user_content):
+        async def complete_json(self, tier, system_prompt, user_content, max_tokens=260):
             return {
                 "toneMarkers": ["direct", "technical"],
                 "avgSentenceLength": 11.5,

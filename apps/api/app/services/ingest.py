@@ -82,7 +82,7 @@ async def extract_voice_fingerprint(
         "punctuationHabits (list[str]), technicalDensity ('low'|'medium'|'high'), "
         "bannedPhrases (list[str]), fewShotAnchors (list[str] of 3 short examples)."
     )
-    raw = await llm.complete_json("triage", system, joined)
+    raw = await llm.complete_json("triage", system, joined, max_tokens=450)
     density_raw = str(raw.get("technicalDensity", "medium")).lower()
     density = "high" if "high" in density_raw else ("low" if "low" in density_raw else "medium")
     try:
