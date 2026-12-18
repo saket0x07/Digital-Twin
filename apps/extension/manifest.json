@@ -3,6 +3,11 @@
   "name": "Digital Twin — AI Social Networking Copilot",
   "version": "0.1.0",
   "description": "DOM-first AI Digital Twin copilot for high-signal networking on X and LinkedIn.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": ["sidePanel", "storage", "alarms", "activeTab", "scripting"],
   "host_permissions": [
     "https://x.com/*",
@@ -10,6 +15,9 @@
     "https://www.linkedin.com/*",
     "http://localhost:3000/*"
   ],
+  "externally_connectable": {
+    "matches": ["http://localhost:3000/*", "https://*.vercel.app/*"]
+  },
   "action": {
     "default_title": "Open Digital Twin Copilot"
   },

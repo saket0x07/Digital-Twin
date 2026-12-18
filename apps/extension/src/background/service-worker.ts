@@ -1,11 +1,13 @@
 import type { AutopilotConfig, NormalizedSocialItem } from '@digital-twin/shared';
 import {
   ApiAuthError,
+  DEFAULT_API_URL,
+  DEFAULT_WEB_URL,
   fetchSelectorOverrides,
   logActionRemote,
   loginRemote,
   parseTokenInput,
-  processBatchWithFallback,
+  processOneWithFallback,
   refreshAuthSession,
   type ExtensionSettings,
 } from './api-client.ts';
@@ -24,9 +26,10 @@ const tabByItem = new Map<string, number>();
 
 let queue: QueuedDraft[] = [];
 let settings: ExtensionSettings = {
-  apiBaseUrl: 'http://localhost:8000',
+  apiBaseUrl: DEFAULT_API_URL,
   authToken: '',
   refreshToken: '',
+  openRouterKey: '',
   minScore: 1,
 };
 let autopilot: AutopilotConfig = { ...DEFAULT_AUTOPILOT_CONFIG };
@@ -88,7 +91,8 @@ async function loadPrefs(): Promise<void> {
 const ready = loadPrefs();
 
 async function syncFromDashboardTab(): Promise<boolean> {
-  const tabs = await chrome.tabs.query({ url: 'http://localhost:3000/*' }).catch(() => []);
+  const webOrigin = DEFAULT_WEB_URL.replace(/\/$/, '');
+  const tabs = await chrome.tabs.query({ url: `${webOrigin}/*` }).catch(() => []);
   for (const tab of tabs) {
     if (tab.id === undefined) continue;
     try {
@@ -269,54 +273,43 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
     broadcastState();
     try {
       const capped = entries.slice(0, 8);
-      const chunks: Array<typeof capped> = [];
-      for (let i = 0; i < capped.length; i += 2) {
-        chunks.push(capped.slice(i, i + 2));
-      }
-
       let generatedTotal = 0;
       const errors: string[] = [];
+      let cursor = 0;
 
-      await Promise.all(
-        chunks.map(async (chunk) => {
+      // 4 concurrent per-tweet workers stream cards into the Side Panel as each tweet completes
+      const worker = async () => {
+        while (cursor < capped.length) {
+          const entry = capped[cursor++];
           try {
-            let drafts;
+            let draft;
             try {
-              drafts = await processBatchWithFallback(
-                chunk.map((e) => e.item),
-                settings,
-              );
+              draft = await processOneWithFallback(entry.item, settings);
             } catch (err) {
               if (err instanceof ApiAuthError && (await ensureFreshSession())) {
-                drafts = await processBatchWithFallback(
-                  chunk.map((e) => e.item),
-                  settings,
-                );
+                draft = await processOneWithFallback(entry.item, settings);
               } else {
                 throw err;
               }
             }
-            const byId = new Map(chunk.map((e) => [e.item.id, e]));
-            for (const draft of drafts) {
-              const entry = byId.get(draft.itemId);
-              if (!entry) continue;
-              generatedTotal++;
-              const queued: QueuedDraft = { item: entry.item, draft, tabId: entry.tabId };
-              if (canAutoDispatch(draft, autopilot, budget)) {
-                scheduleAutopilot(queued);
-              } else {
-                queue = [queued, ...queue.filter((q) => q.item.id !== draft.itemId)].slice(0, 30);
-              }
+            if (!draft) continue;
+            generatedTotal++;
+            const queued: QueuedDraft = { item: entry.item, draft, tabId: entry.tabId };
+            if (canAutoDispatch(draft, autopilot, budget)) {
+              scheduleAutopilot(queued);
+            } else {
+              queue = [queued, ...queue.filter((q) => q.item.id !== draft.itemId)].slice(0, 30);
             }
-            if (drafts.length > 0) {
-              lastError = null;
-              broadcastState();
-            }
+            lastError = null;
+            broadcastState();
           } catch (err) {
-            errors.push(err instanceof Error ? err.message : 'Batch failed');
+            errors.push(err instanceof Error ? err.message : 'Tweet draft failed');
           }
-        }),
-      );
+        }
+      };
+
+      const concurrency = Math.min(4, capped.length);
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
       if (generatedTotal === 0) {
         lastError =
@@ -330,7 +323,7 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
       broadcastState();
     }
   },
-  600,
+  450,
   8,
 );
 
@@ -380,6 +373,30 @@ async function triggerRescanOnActiveTab(): Promise<ActionResponse> {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 });
+
+chrome.runtime.onMessageExternal.addListener(
+  (
+    msg: { type?: string; accessToken?: string; refreshToken?: string },
+    _sender,
+    sendResponse: (res: ActionResponse) => void,
+  ) => {
+    if (msg?.type === 'SYNC_TOKEN' && msg.accessToken) {
+      ready.then(async () => {
+        settings = {
+          ...settings,
+          authToken: msg.accessToken!,
+          refreshToken: msg.refreshToken || settings.refreshToken,
+        };
+        lastError = null;
+        await persistPrefs();
+        broadcastState();
+        sendResponse({ ok: true });
+      });
+      return true;
+    }
+    return false;
+  },
+);
 
 chrome.runtime.onMessage.addListener(
   (

@@ -6,7 +6,8 @@
   "scripts": {
     "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit",
     "test": "node --test src/**/*.test.ts",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/build.mjs --package"
   },
   "dependencies": {
     "@digital-twin/shared": "*",

@@ -6,10 +6,16 @@ import type {
 } from '@digital-twin/shared';
 import { scoreAndDraftMock } from './mock-triage.ts';
 
+export const DEFAULT_API_URL =
+  typeof __DT_API_URL__ !== 'undefined' ? __DT_API_URL__ : 'http://localhost:8000';
+export const DEFAULT_WEB_URL =
+  typeof __DT_WEB_URL__ !== 'undefined' ? __DT_WEB_URL__ : 'http://localhost:3000';
+
 export interface ExtensionSettings {
   apiBaseUrl: string;
   authToken: string;
   refreshToken?: string;
+  openRouterKey?: string;
   minScore: number;
 }
 
@@ -65,6 +71,41 @@ export async function refreshAuthSession(
   return { authToken: data.accessToken, refreshToken: data.refreshToken || refreshToken };
 }
 
+function buildAuthHeaders(settings: ExtensionSettings): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${settings.authToken}`,
+  };
+  if (settings.openRouterKey?.trim()) {
+    headers['x-openrouter-key'] = settings.openRouterKey.trim();
+  }
+  return headers;
+}
+
+export async function processOneWithFallback(
+  item: NormalizedSocialItem,
+  settings: ExtensionSettings,
+): Promise<DraftResult | null> {
+  if (!settings.apiBaseUrl || !settings.authToken) {
+    return scoreAndDraftMock([item], settings.minScore)[0] ?? null;
+  }
+  const base = settings.apiBaseUrl.replace(/\/$/, '');
+  const res = await fetch(`${base}/api/agent/process-one`, {
+    method: 'POST',
+    headers: buildAuthHeaders(settings),
+    body: JSON.stringify({ item, minScore: settings.minScore }),
+  });
+  if (res.status === 401) {
+    throw new ApiAuthError('API 401: Invalid or expired token');
+  }
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`API ${res.status}: ${detail.slice(0, 140) || 'process-one failed'}`);
+  }
+  const data = (await res.json()) as { draft?: DraftResult | null };
+  return data.draft ?? null;
+}
+
 export async function processBatchWithFallback(
   items: readonly NormalizedSocialItem[],
   settings: ExtensionSettings,
@@ -75,10 +116,7 @@ export async function processBatchWithFallback(
   const base = settings.apiBaseUrl.replace(/\/$/, '');
   const res = await fetch(`${base}/api/agent/process-batch`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${settings.authToken}`,
-    },
+    headers: buildAuthHeaders(settings),
     body: JSON.stringify({ items, minScore: settings.minScore }),
   });
   if (res.status === 401) {
@@ -100,10 +138,7 @@ export async function logActionRemote(
   const base = settings.apiBaseUrl.replace(/\/$/, '');
   await fetch(`${base}/api/agent/log-action`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${settings.authToken}`,
-    },
+    headers: buildAuthHeaders(settings),
     body: JSON.stringify(payload),
   }).catch(() => {});
 }

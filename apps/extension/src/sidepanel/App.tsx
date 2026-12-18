@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DEFAULT_WEB_URL } from '../background/api-client.ts';
 import type { ActionResponse, ExtensionMessage, PanelState, QueuedDraft } from '../shared/messages.ts';
 
 export function App() {
@@ -135,7 +136,12 @@ export function App() {
 
       {showSettings && panel && (
         <section className="card">
-          <strong>Backend &amp; Feed Settings</strong>
+          <div className="row-between">
+            <strong>Settings</strong>
+            <a href={`${DEFAULT_WEB_URL}/dashboard`} target="_blank" rel="noreferrer">
+              Open Dashboard →
+            </a>
+          </div>
           <label className="muted">
             Feed Suggestion Threshold
             <select
@@ -154,23 +160,17 @@ export function App() {
             </select>
           </label>
           <label className="muted">
-            FastAPI URL
-            <input
-              className="input-field"
-              value={panel.settings.apiBaseUrl}
-              onChange={(e) =>
-                updateSettings({ type: 'UPDATE_SETTINGS', settings: { apiBaseUrl: e.target.value } })
-              }
-            />
-          </label>
-          <label className="muted">
-            Bearer / Sync Token (leave blank for local mock mode)
+            Personal OpenRouter Key (optional BYOK)
             <input
               type="password"
               className="input-field"
-              value={panel.settings.authToken}
+              placeholder="sk-or-v1-... (uses team host if blank)"
+              value={panel.settings.openRouterKey ?? ''}
               onChange={(e) =>
-                updateSettings({ type: 'UPDATE_SETTINGS', settings: { authToken: e.target.value } })
+                updateSettings({
+                  type: 'UPDATE_SETTINGS',
+                  settings: { openRouterKey: e.target.value },
+                })
               }
             />
           </label>
@@ -178,7 +178,7 @@ export function App() {
             className="btn"
             onClick={() => chrome.runtime.sendMessage({ type: 'SYNC_SESSION' } satisfies ExtensionMessage)}
           >
-            Sync Session from localhost:3000
+            Sync Session from Dashboard
           </button>
           <label className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <input
@@ -211,6 +211,38 @@ export function App() {
               Enable Guarded Autopilot
             </label>
           )}
+          <details>
+            <summary className="muted" style={{ cursor: 'pointer' }}>
+              Advanced (Server URL / Raw Token)
+            </summary>
+            <label className="muted">
+              Backend API URL
+              <input
+                className="input-field"
+                value={panel.settings.apiBaseUrl}
+                onChange={(e) =>
+                  updateSettings({
+                    type: 'UPDATE_SETTINGS',
+                    settings: { apiBaseUrl: e.target.value },
+                  })
+                }
+              />
+            </label>
+            <label className="muted">
+              Bearer / Sync Token
+              <input
+                type="password"
+                className="input-field"
+                value={panel.settings.authToken}
+                onChange={(e) =>
+                  updateSettings({
+                    type: 'UPDATE_SETTINGS',
+                    settings: { authToken: e.target.value },
+                  })
+                }
+              />
+            </label>
+          </details>
         </section>
       )}
 
