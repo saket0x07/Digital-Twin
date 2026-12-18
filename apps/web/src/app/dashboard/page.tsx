@@ -18,6 +18,45 @@ export default function DashboardPage() {
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [dailyCap, setDailyCap] = useState(12);
   const [statusMsg, setStatusMsg] = useState('');
+  const [extStatus, setExtStatus] = useState('');
+
+  const connectExtension = async () => {
+    const sb = getSupabaseClient();
+    const { data } = (await sb?.auth.getSession()) ?? { data: { session: null } };
+    const session = data.session;
+    if (!session?.access_token) {
+      setExtStatus('Sign in first via Auth / Extension Sync.');
+      return;
+    }
+    const extId = process.env.NEXT_PUBLIC_EXTENSION_ID;
+    const chromeRuntime = (window as unknown as { chrome?: { runtime?: { sendMessage?: Function } } })
+      .chrome?.runtime;
+    if (extId && chromeRuntime?.sendMessage) {
+      chromeRuntime.sendMessage(
+        extId,
+        {
+          type: 'SYNC_TOKEN',
+          accessToken: session.access_token,
+          refreshToken: session.refresh_token,
+        },
+        (res: { ok?: boolean } | undefined) => {
+          setExtStatus(
+            res?.ok
+              ? 'Extension synced! You can switch to X or LinkedIn.'
+              : 'Extension did not respond — copied sync token instead.',
+          );
+          if (!res?.ok) {
+            void navigator.clipboard.writeText(
+              `${session.access_token}::${session.refresh_token ?? ''}`,
+            );
+          }
+        },
+      );
+      return;
+    }
+    await navigator.clipboard.writeText(`${session.access_token}::${session.refresh_token ?? ''}`);
+    setExtStatus('Copied sync token to clipboard — paste into Extension Settings.');
+  };
 
   useEffect(() => {
     const sb = getSupabaseClient();
@@ -71,7 +110,13 @@ export default function DashboardPage() {
   return (
     <div>
       <section className="card">
-        <h2>Copilot Quality &amp; Autopilot Safeguards</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <h2 style={{ margin: 0 }}>Copilot Quality &amp; Autopilot Safeguards</h2>
+          <button type="button" onClick={connectExtension}>
+            Connect Chrome Extension
+          </button>
+        </div>
+        {extStatus && <p style={{ color: 'var(--muted)' }}>{extStatus}</p>}
         <p style={{ color: 'var(--muted)' }}>
           1-Click Unedited Approval Rate: <strong>{oneClickRate}%</strong> ({totalActed} reviewed actions)
         </p>
