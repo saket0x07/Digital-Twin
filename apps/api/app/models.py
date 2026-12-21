@@ -84,6 +84,8 @@ class BatchProcessResponse(BaseModel):
 class SingleProcessRequest(BaseModel):
     item: NormalizedSocialItem
     minScore: int = Field(default=1, ge=1, le=10)
+    bypassCache: bool = False
+    toneHint: str | None = None
 
 
 class SingleProcessResponse(BaseModel):
@@ -103,8 +105,14 @@ class ActionLogPayload(BaseModel):
     isDM: bool = False
     relevanceScore: int = Field(ge=1, le=10)
     mode: Literal["copilot", "autopilot"] = "copilot"
-    status: Literal["queued", "approved", "edited_and_approved", "auto_posted", "dismissed"]
+    status: Literal[
+        "queued", "suggested", "approved", "edited_and_approved", "auto_posted", "dismissed"
+    ]
     draftText: str
     finalText: str | None = None
     searchUsed: bool = False
     visionUsed: bool = False
+    authorName: str | None = None
+    authorHandle: str | None = None
+    postText: str | None = None
+    summaryBullets: tuple[str, str] | None = None

@@ -1,7 +1,9 @@
 import asyncio
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
+from openai import RateLimitError
 from supabase import Client
 from app.auth import get_current_user_id, get_supabase_admin
 from app.config import Settings, get_settings
@@ -9,6 +11,8 @@ from app.models import (
     ActionLogPayload,
     BatchProcessRequest,
     BatchProcessResponse,
+    DraftResult,
+    NormalizedSocialItem,
     SingleProcessRequest,
     SingleProcessResponse,
     VoiceFingerprint,
@@ -22,6 +26,7 @@ router = APIRouter(prefix="/api/agent", tags=["agent"])
 _PROFILE_CACHE: dict[str, tuple[str, VoiceFingerprint, float]] = {}
 _PROFILE_TTL_SEC = 60.0
 _RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+_FINAL_STATUSES = {"approved", "edited_and_approved", "auto_posted"}
 
 
 def invalidate_profile_cache(user_id: str) -> None:
@@ -86,6 +91,77 @@ def _fetch_chunks(db: Client, user_id: str, emb: list[float]) -> list[str]:
     return [row["content"] for row in (rag_res.data or []) if row.get("content")]
 
 
+def _upsert_activity_row(db: Client, user_id: str, row: dict, preserve_final: bool) -> None:
+    """Persist suggestion/action row into user's activity_logs, falling back gracefully pre-migration."""
+    db.table("profiles").upsert({"id": user_id}, on_conflict="id").execute()
+
+    if preserve_final:
+        existing = (
+            db.table("activity_logs")
+            .select("status")
+            .eq("user_id", user_id)
+            .eq("platform", row["platform"])
+            .eq("item_id", row["item_id"])
+            .limit(1)
+            .execute()
+        )
+        if existing.data and existing.data[0].get("status") in _FINAL_STATUSES:
+            return
+
+    try:
+        db.table("activity_logs").upsert(
+            row, on_conflict="user_id,platform,item_id"
+        ).execute()
+    except Exception:
+        legacy_row = {
+            "user_id": user_id,
+            "platform": row["platform"],
+            "item_id": row["item_id"],
+            "item_url": row["item_url"],
+            "is_dm": row["is_dm"],
+            "relevance_score": row["relevance_score"],
+            "mode": row["mode"],
+            "status": "queued" if row["status"] == "suggested" else row["status"],
+            "draft_text": row["draft_text"],
+            "final_text": row.get("final_text"),
+            "search_used": row["search_used"],
+            "vision_used": row["vision_used"],
+        }
+        try:
+            db.table("activity_logs").insert(legacy_row).execute()
+        except Exception:
+            pass
+
+
+def _save_generated_suggestions(
+    db: Client, user_id: str, pairs: list[tuple[NormalizedSocialItem, DraftResult]]
+) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for item, draft in pairs:
+        row = {
+            "user_id": user_id,
+            "platform": item.platform,
+            "item_id": item.id,
+            "item_url": item.url,
+            "is_dm": item.isDM,
+            "relevance_score": draft.score,
+            "mode": "copilot",
+            "status": "suggested",
+            "draft_text": draft.draftText,
+            "search_used": len(draft.searchCitations) > 0,
+            "vision_used": len(item.media) > 0,
+            "author_name": item.author,
+            "author_handle": item.authorHandle,
+            "post_text": item.text[:600],
+            "summary_bullets": list(draft.summaryBullets) if draft.summaryBullets else None,
+            "updated_at": now_iso,
+        }
+        try:
+            _upsert_activity_row(db, user_id, row, preserve_final=True)
+        except Exception:
+            pass
+
+
 @router.post("/process-one", response_model=SingleProcessResponse)
 async def process_one(
     body: SingleProcessRequest,
@@ -101,9 +177,24 @@ async def process_one(
 
     embs = await llm.embed([body.item.text[:500]])
     chunks = await asyncio.to_thread(_fetch_chunks, db, user_id, embs[0])
-    draft = await process_single_item(
-        body.item, goals, chunks, voice, llm, search_svc, min_score=body.minScore
-    )
+    try:
+        draft = await process_single_item(
+            body.item,
+            goals,
+            chunks,
+            voice,
+            llm,
+            search_svc,
+            min_score=body.minScore,
+            tone_hint=body.toneHint,
+        )
+    except RateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"LLM provider rate limit exceeded: {str(exc)[:180]}",
+        ) from exc
+    if draft is not None:
+        await asyncio.to_thread(_save_generated_suggestions, db, user_id, [(body.item, draft)])
     return SingleProcessResponse(draft=draft, dropped=draft is None)
 
 
@@ -145,6 +236,11 @@ async def process_batch(
         (it, tr, chunks) for (it, tr, _), chunks in zip(kept_pairs, rag_lists, strict=True)
     ]
     drafts = await draft_batch(kept_with_rag, voice, llm, search_svc)
+    if drafts:
+        by_id = {it.id: it for it in body.items}
+        pairs = [(by_id[d.itemId], d) for d in drafts if d.itemId in by_id]
+        if pairs:
+            await asyncio.to_thread(_save_generated_suggestions, db, user_id, pairs)
     return BatchProcessResponse(drafts=drafts, droppedCount=dropped)
 
 
@@ -154,21 +250,89 @@ async def log_action(
     user_id: str = Depends(get_current_user_id),
     db: Client = Depends(get_supabase_admin),
 ) -> dict[str, bool]:
-    db.table("profiles").upsert({"id": user_id}, on_conflict="id").execute()
-    db.table("activity_logs").insert(
-        {
-            "user_id": user_id,
-            "platform": body.platform,
-            "item_id": body.itemId,
-            "item_url": body.itemUrl,
-            "is_dm": body.isDM,
-            "relevance_score": body.relevanceScore,
-            "mode": body.mode,
-            "status": body.status,
-            "draft_text": body.draftText,
-            "final_text": body.finalText,
-            "search_used": body.searchUsed,
-            "vision_used": body.visionUsed,
-        }
-    ).execute()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    row = {
+        "user_id": user_id,
+        "platform": body.platform,
+        "item_id": body.itemId,
+        "item_url": body.itemUrl,
+        "is_dm": body.isDM,
+        "relevance_score": body.relevanceScore,
+        "mode": body.mode,
+        "status": body.status,
+        "draft_text": body.draftText,
+        "final_text": body.finalText,
+        "search_used": body.searchUsed,
+        "vision_used": body.visionUsed,
+        "author_name": body.authorName,
+        "author_handle": body.authorHandle,
+        "post_text": body.postText[:600] if body.postText else None,
+        "summary_bullets": list(body.summaryBullets) if body.summaryBullets else None,
+        "updated_at": now_iso,
+    }
+    await asyncio.to_thread(_upsert_activity_row, db, user_id, row, False)
     return {"ok": True}
+
+
+@router.get("/history")
+async def get_history(
+    limit: int = 100,
+    user_id: str = Depends(get_current_user_id),
+    db: Client = Depends(get_supabase_admin),
+) -> dict:
+    bounded = max(1, min(limit, 250))
+
+    def _fetch():
+        profile_res = (
+            db.table("profiles")
+            .select("email,full_name,networking_goals,autopilot_consent_at,autopilot_daily_cap")
+            .eq("id", user_id)
+            .limit(1)
+            .execute()
+        )
+        sources_res = (
+            db.table("knowledge_sources")
+            .select("id,source_type,source_url,created_at")
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        voice_res = (
+            db.table("voice_fingerprints")
+            .select("platform,style_ruleset,updated_at")
+            .eq("user_id", user_id)
+            .execute()
+        )
+        try:
+            logs_res = (
+                db.table("activity_logs")
+                .select(
+                    "id,platform,item_id,item_url,is_dm,relevance_score,mode,status,"
+                    "draft_text,final_text,search_used,vision_used,author_name,"
+                    "author_handle,post_text,summary_bullets,created_at,updated_at"
+                )
+                .eq("user_id", user_id)
+                .order("updated_at", desc=True)
+                .limit(bounded)
+                .execute()
+            )
+        except Exception:
+            logs_res = (
+                db.table("activity_logs")
+                .select(
+                    "id,platform,item_id,item_url,is_dm,relevance_score,mode,status,"
+                    "draft_text,final_text,search_used,vision_used,created_at"
+                )
+                .eq("user_id", user_id)
+                .order("created_at", desc=True)
+                .limit(bounded)
+                .execute()
+            )
+        return {
+            "profile": profile_res.data[0] if profile_res.data else {"id": user_id},
+            "sources": sources_res.data or [],
+            "voices": voice_res.data or [],
+            "logs": logs_res.data or [],
+        }
+
+    return await asyncio.to_thread(_fetch)

@@ -6,11 +6,16 @@ from functools import lru_cache
 from typing import Any, Literal
 import httpx
 from fastembed import TextEmbedding
-from openai import APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
 from app.config import Settings
 
-TEXT_FREE_FALLBACKS = ["openrouter/free", "z-ai/glm-5.3:free", "liquid/lfm-3-1.7b:free"]
-VISION_FREE_FALLBACKS = ["google/gemma-4-31b-it:free", "meta/muse-ember-1.1:free", "openrouter/free"]
+TEXT_FREE_FALLBACKS = [
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "openrouter/free",
+    "google/gemma-4-26b-a4b-it:free",
+]
+VISION_FREE_FALLBACKS = ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free", "openrouter/free"]
 
 _CLIENT_POOL: dict[tuple[str, str], AsyncOpenAI] = {}
 _SHARED_HTTP: httpx.AsyncClient | None = None
@@ -100,11 +105,15 @@ class LLMRouter:
         tier: Literal["triage", "draft", "vision"],
         system_prompt: str,
         user_content: str | list[dict[str, Any]],
-        max_tokens: int = 260,
+        max_tokens: int = 480,
     ) -> dict[str, Any]:
         last_err: Exception | None = None
         for model in self._candidate_models(tier):
             try:
+                is_reasoning_heavy = "reasoning" in model or model == "openrouter/free" or "glm" in model
+                extra: dict[str, Any] = {}
+                if model == "openrouter/free":
+                    extra["extra_body"] = {"reasoning": {"effort": "none", "exclude": True}}
                 resp = await self.client.chat.completions.create(
                     model=model,
                     messages=[
@@ -112,17 +121,37 @@ class LLMRouter:
                         {"role": "user", "content": user_content},
                     ],
                     response_format={"type": "json_object"},
-                    temperature=0.2 if tier == "triage" else 0.6,
-                    max_tokens=max_tokens,
-                    timeout=8.5,
+                    temperature=0.25 if tier == "triage" else 0.55,
+                    max_tokens=max(max_tokens, 1000) if is_reasoning_heavy else max_tokens,
+                    timeout=9.0,
+                    **extra,
                 )
-                return _parse_json_lenient(resp.choices[0].message.content or "{}")
-            except (RateLimitError, APITimeoutError) as exc:
+                msg = resp.choices[0].message
+                raw_text = msg.content or ""
+                if not raw_text.strip():
+                    reasoning_text = getattr(msg, "reasoning", None) or ""
+                    if "{" in reasoning_text and "}" in reasoning_text:
+                        raw_text = reasoning_text
+                parsed = _parse_json_lenient(raw_text or "{}")
+                if not parsed:
+                    last_err = ValueError(f"Empty JSON from {model}")
+                    continue
+                return parsed
+            except APIConnectionError as exc:
+                last_err = exc
+                await asyncio.sleep(0.4)
+                continue
+            except RateLimitError as exc:
+                last_err = exc
+                if "free-models-per-day" in str(exc):
+                    break
+                continue
+            except (APITimeoutError, json.JSONDecodeError) as exc:
                 last_err = exc
                 continue
             except APIStatusError as exc:
                 last_err = exc
-                if exc.status_code in (400, 402, 429, 500, 502, 503, 504):
+                if exc.status_code in (400, 402, 404, 429, 500, 502, 503, 504):
                     continue
                 raise
         assert last_err is not None

@@ -9,9 +9,16 @@ from app.models import (
     TriageResult,
     VoiceFingerprint,
 )
-from app.routers.agent import enforce_rate_limit
+from app.routers.agent import _save_generated_suggestions, enforce_rate_limit
 from app.services.llm_router import LLMRouter
-from app.services.orchestrator import draft_batch, draft_for_item, process_single_item, triage_items
+from app.services.orchestrator import (
+    _extract_draft_text,
+    _is_echo_of_post,
+    draft_batch,
+    draft_for_item,
+    process_single_item,
+    triage_items,
+)
 from app.services.search import SearchService
 
 
@@ -214,3 +221,105 @@ def test_rate_limiter_blocks_excess_requests():
     with pytest.raises(HTTPException) as exc:
         enforce_rate_limit("user-rl-test", 2)
     assert exc.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_never_returns_empty_draft_text_and_extracts_alt_keys():
+    assert _extract_draft_text({"reply": '"Shipped with FastAPI!"'}) == "Shipped with FastAPI!"
+    assert _extract_draft_text({"draftText": "   "}) == ""
+
+    class EmptyFirstDraftLLM(LLMRouter):
+        def __init__(self):
+            super().__init__(Settings(_env_file=None, openrouter_api_key="stub"))
+            self.calls = 0
+
+        async def complete_json(self, tier, system_prompt, user_content, max_tokens=480):
+            self.calls += 1
+            if self.calls == 1:
+                return {"draftText": "   ", "confidence": 5}
+            return {"draftText": "git rm --cached .env fixes that cleanly!"}
+
+    item = NormalizedSocialItem(
+        id="tw-empty-guard",
+        platform="x",
+        url="https://x.com/tanuj/status/123",
+        author="Tanuj",
+        text="You need to remove .env from tracked files",
+        threadContext=["Thread parent (Sakshi): git rm --cached .env"],
+        capturedAt="2026-12-21T10:00:00Z",
+    )
+    draft = await draft_for_item(
+        item,
+        TriageResult(itemId=item.id, score=6),
+        [],
+        VoiceFingerprint(),
+        EmptyFirstDraftLLM(),
+        StubSearch(),
+        min_score=1,
+    )
+    assert draft is not None
+    assert draft.draftText == "git rm --cached .env fixes that cleanly!"
+
+
+def test_save_generated_suggestions_skips_if_already_approved():
+    upserts: list[dict] = []
+
+    class FakeQuery:
+        def __init__(self, table_name: str):
+            self.table_name = table_name
+            self._action = "select"
+
+        def select(self, *_args):
+            self._action = "select"
+            return self
+
+        def eq(self, *_args):
+            return self
+
+        def limit(self, *_args):
+            return self
+
+        def upsert(self, data, **_kwargs):
+            self._action = "upsert"
+            if self.table_name == "activity_logs":
+                upserts.append(data)
+            return self
+
+        def execute(self):
+            class Resp:
+                data = [{"status": "approved"}] if self.table_name == "activity_logs" and self._action == "select" else []
+
+            return Resp()
+
+    class FakeDB:
+        def table(self, name: str):
+            return FakeQuery(name)
+
+    from app.models import DraftResult
+
+    item = NormalizedSocialItem(
+        id="tw-already-approved",
+        platform="x",
+        url="https://x.com/a/status/1",
+        author="Sakshi",
+        authorHandle="@Sakshi",
+        text="Use git rm --cached .env",
+        capturedAt="2026-12-21T10:00:00Z",
+    )
+    draft = DraftResult(
+        itemId=item.id,
+        platform="x",
+        score=8,
+        draftText="Clean fix!",
+        confidence=8,
+    )
+    _save_generated_suggestions(FakeDB(), "user-1", [(item, draft)])  # type: ignore[arg-type]
+    assert upserts == []
+
+
+def test_is_echo_of_post_detects_verbatim_copy():
+    orig = "Hi, I'm from India If you're into tech and AI, let's connect!"
+    echo = "Hi! I'm from India If you're into tech and AI, let's connect!"
+    reply = "Hey Vanshika! Building RAG & AI agents right now — happy to connect!"
+    assert _is_echo_of_post(echo, orig) is True
+    assert _is_echo_of_post(reply, orig) is False

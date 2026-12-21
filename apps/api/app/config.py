@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     jina_reader_base_url: str = "https://r.jina.ai"
 
     allowed_origins: str = "*"
-    rate_limit_per_min: int = 30
+    rate_limit_per_min: int = 120
 
 
 @lru_cache
