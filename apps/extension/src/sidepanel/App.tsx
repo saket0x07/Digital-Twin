@@ -105,6 +105,10 @@ export function App() {
         <span className="muted">Filter: {panel?.settings.minScore ?? 1}+/10</span>
       </div>
 
+      <div className="muted" style={{ fontSize: 11, background: '#111827', padding: '6px 8px', borderRadius: 6, border: '1px solid #232a3b' }}>
+        Right-of-tweet overlay runs directly on X/LinkedIn. Refresh X once after reloading the extension and close this side panel to view full-width cards.
+      </div>
+
       {panel?.lastError && <div className="err-text">{panel.lastError}</div>}
 
       {needsReauth && (

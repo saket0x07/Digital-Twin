@@ -1,4 +1,4 @@
-import type { AutopilotConfig, NormalizedSocialItem } from '@digital-twin/shared';
+import type { AutopilotConfig, DraftResult, NormalizedSocialItem } from '@digital-twin/shared';
 import {
   ApiAuthError,
   DEFAULT_API_URL,
@@ -19,12 +19,29 @@ import {
   type DailyBudgetState,
 } from './autopilot.ts';
 import { BatchAccumulator, ViewportDedupCache } from './dedup.ts';
-import type { ActionResponse, ExtensionMessage, PanelState, QueuedDraft } from '../shared/messages.ts';
+import type {
+  ActionResponse,
+  ExtensionMessage,
+  ExtensionUiPrefs,
+  PanelState,
+  QueuedDraft,
+} from '../shared/messages.ts';
 
-const dedup = new ViewportDedupCache(500);
+interface TabContextState {
+  tabId: number;
+  routeKey: string;
+  queue: QueuedDraft[];
+  pendingIds: Set<string>;
+  scanning: boolean;
+  lastError: string | null;
+  epoch: number;
+  dedup: ViewportDedupCache;
+}
+
+const tabStates = new Map<number, TabContextState>();
 const tabByItem = new Map<string, number>();
+let lastFocusedSocialTabId: number | undefined;
 
-let queue: QueuedDraft[] = [];
 let settings: ExtensionSettings = {
   apiBaseUrl: DEFAULT_API_URL,
   authToken: '',
@@ -34,23 +51,58 @@ let settings: ExtensionSettings = {
 };
 let autopilot: AutopilotConfig = { ...DEFAULT_AUTOPILOT_CONFIG };
 let budget: DailyBudgetState = normalizeBudget(undefined);
-let scanning = false;
-let lastError: string | null = null;
+let uiPrefs: ExtensionUiPrefs = { overlayEnabled: true, dimSidebar: true };
 let refreshInFlight: Promise<boolean> | null = null;
 
-function getPanelState(): PanelState {
+function getOrCreateTabState(tabId: number): TabContextState {
+  let state = tabStates.get(tabId);
+  if (!state) {
+    state = {
+      tabId,
+      routeKey: '',
+      queue: [],
+      pendingIds: new Set<string>(),
+      scanning: false,
+      lastError: null,
+      epoch: 0,
+      dedup: new ViewportDedupCache(400),
+    };
+    tabStates.set(tabId, state);
+  }
+  return state;
+}
+
+function toPanelState(tabState?: TabContextState): PanelState {
   budget = normalizeBudget(budget);
-  return { queue, settings, autopilot, budget, scanning, lastError };
+  return {
+    queue: tabState?.queue ?? [],
+    pendingIds: tabState ? [...tabState.pendingIds] : [],
+    settings,
+    autopilot,
+    budget,
+    scanning: tabState?.scanning ?? false,
+    lastError: tabState?.lastError ?? null,
+    ui: uiPrefs,
+  };
 }
 
-function persistQueue(): void {
-  void chrome.storage.local.set({ dt_queue: queue.slice(0, 30) });
+function broadcastTabState(tabId: number): void {
+  const state = toPanelState(tabStates.get(tabId));
+  chrome.tabs.sendMessage(tabId, { type: 'OVERLAY_STATE_SYNC', state } satisfies ExtensionMessage).catch(() => {});
+  if (lastFocusedSocialTabId === undefined || lastFocusedSocialTabId === tabId) {
+    chrome.runtime.sendMessage({ type: 'STATE_UPDATED', state } satisfies ExtensionMessage).catch(() => {});
+  }
 }
 
-function broadcastState(): void {
-  persistQueue();
-  const msg: ExtensionMessage = { type: 'STATE_UPDATED', state: getPanelState() };
-  chrome.runtime.sendMessage(msg).catch(() => {});
+function broadcastAllTabs(): void {
+  for (const tabId of tabStates.keys()) {
+    broadcastTabState(tabId);
+  }
+  if (tabStates.size === 0) {
+    chrome.runtime
+      .sendMessage({ type: 'STATE_UPDATED', state: toPanelState(undefined) } satisfies ExtensionMessage)
+      .catch(() => {});
+  }
 }
 
 async function persistPrefs(): Promise<void> {
@@ -58,6 +110,7 @@ async function persistPrefs(): Promise<void> {
     dt_settings: settings,
     dt_autopilot: autopilot,
     dt_budget: budget,
+    dt_ui: uiPrefs,
   });
 }
 
@@ -66,15 +119,13 @@ async function loadPrefs(): Promise<void> {
     'dt_settings',
     'dt_autopilot',
     'dt_budget',
-    'dt_queue',
+    'dt_ui',
   ]);
   if (stored.dt_settings) settings = { ...settings, ...stored.dt_settings };
   if (stored.dt_autopilot) autopilot = { ...autopilot, ...stored.dt_autopilot };
-  if (Array.isArray(stored.dt_queue)) {
-    queue = stored.dt_queue as QueuedDraft[];
-    for (const q of queue) tabByItem.set(q.item.id, q.tabId);
-  }
+  if (stored.dt_ui) uiPrefs = { ...uiPrefs, ...stored.dt_ui };
   budget = normalizeBudget(stored.dt_budget);
+
   const overrides = await fetchSelectorOverrides(settings.apiBaseUrl).catch(() => ({}));
   if (Object.keys(overrides).length > 0) {
     const tabs = await chrome.tabs.query({}).catch(() => []);
@@ -153,7 +204,7 @@ async function ensureFreshSession(): Promise<boolean> {
 }
 
 async function resolveTargetTab(entry: QueuedDraft | undefined, itemId: string): Promise<number | undefined> {
-  const candidates = [entry?.tabId, tabByItem.get(itemId)].filter(
+  const candidates = [entry?.tabId, tabByItem.get(itemId), lastFocusedSocialTabId].filter(
     (id): id is number => id !== undefined,
   );
   for (const id of candidates) {
@@ -214,14 +265,40 @@ async function navigateSameTabAndInject(
   }
 }
 
+function buildActionLog(
+  entry: QueuedDraft,
+  status: 'suggested' | 'approved' | 'edited_and_approved' | 'auto_posted' | 'dismissed',
+  mode: 'copilot' | 'autopilot',
+  finalText?: string,
+) {
+  return {
+    platform: entry.item.platform,
+    itemId: entry.item.id,
+    itemUrl: entry.item.url,
+    isDM: entry.item.isDM,
+    relevanceScore: entry.draft.score,
+    mode,
+    status,
+    draftText: entry.draft.draftText,
+    finalText,
+    searchUsed: (entry.draft.searchCitations?.length ?? 0) > 0,
+    visionUsed: entry.item.media.length > 0,
+    authorName: entry.item.author,
+    authorHandle: entry.item.authorHandle,
+    postText: entry.item.text.slice(0, 600),
+    summaryBullets: entry.draft.summaryBullets ?? null,
+  };
+}
+
 function scheduleAutopilot(entry: QueuedDraft): void {
   const delayMs = pickAutopilotDelayMs(autopilot);
   setTimeout(async () => {
     await ready;
     budget = normalizeBudget(budget);
+    const state = getOrCreateTabState(entry.tabId);
     if (!canAutoDispatch(entry.draft, autopilot, budget)) {
-      queue = [entry, ...queue].slice(0, 30);
-      broadcastState();
+      state.queue = [entry, ...state.queue.filter((q) => q.item.id !== entry.item.id)].slice(0, 30);
+      broadcastTabState(entry.tabId);
       return;
     }
 
@@ -241,111 +318,148 @@ function scheduleAutopilot(entry: QueuedDraft): void {
     if (res?.ok) {
       budget = { date: budget.date, count: budget.count + 1 };
       await persistPrefs();
-      void logActionRemote(
-        {
-          platform: entry.item.platform,
-          itemId: entry.item.id,
-          itemUrl: entry.item.url,
-          isDM: entry.item.isDM,
-          relevanceScore: entry.draft.score,
-          mode: 'autopilot',
-          status: 'auto_posted',
-          draftText: entry.draft.draftText,
-          finalText: entry.draft.draftText,
-          searchUsed: (entry.draft.searchCitations?.length ?? 0) > 0,
-          visionUsed: entry.item.media.length > 0,
-        },
-        settings,
-      );
-      broadcastState();
+      void logActionRemote(buildActionLog(entry, 'auto_posted', 'autopilot', entry.draft.draftText), settings);
+      broadcastTabState(entry.tabId);
     } else {
-      queue = [entry, ...queue].slice(0, 30);
-      broadcastState();
+      state.queue = [entry, ...state.queue.filter((q) => q.item.id !== entry.item.id)].slice(0, 30);
+      broadcastTabState(entry.tabId);
     }
   }, delayMs);
 }
 
-const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number }>(
+async function generateDraftForItem(
+  item: NormalizedSocialItem,
+  options?: { bypassCache?: boolean; toneHint?: string },
+): Promise<DraftResult | null> {
+  try {
+    return await processOneWithFallback(item, settings, options);
+  } catch (err) {
+    if (err instanceof ApiAuthError && (await ensureFreshSession())) {
+      return await processOneWithFallback(item, settings, options);
+    }
+    throw err;
+  }
+}
+
+const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number; epoch: number }>(
   async (entries) => {
     await ready;
-    scanning = true;
-    lastError = null;
-    broadcastState();
-    try {
-      const capped = entries.slice(0, 8);
-      let generatedTotal = 0;
-      const errors: string[] = [];
-      let cursor = 0;
+    const byTab = new Map<number, typeof entries>();
+    for (const e of entries) {
+      const list = byTab.get(e.tabId) ?? [];
+      list.push(e);
+      byTab.set(e.tabId, list);
+    }
 
-      // 4 concurrent per-tweet workers stream cards into the Side Panel as each tweet completes
-      const worker = async () => {
-        while (cursor < capped.length) {
-          const entry = capped[cursor++];
-          try {
-            let draft;
-            try {
-              draft = await processOneWithFallback(entry.item, settings);
-            } catch (err) {
-              if (err instanceof ApiAuthError && (await ensureFreshSession())) {
-                draft = await processOneWithFallback(entry.item, settings);
-              } else {
-                throw err;
+    await Promise.all(
+      [...byTab.entries()].map(async ([tabId, tabEntries]) => {
+        const state = getOrCreateTabState(tabId);
+        const capped = tabEntries.filter((e) => e.epoch === state.epoch).slice(0, 8);
+        if (capped.length === 0) {
+          state.scanning = false;
+          broadcastTabState(tabId);
+          return;
+        }
+
+        state.scanning = true;
+        state.lastError = null;
+        for (const e of capped) state.pendingIds.add(e.item.id);
+        broadcastTabState(tabId);
+
+        let generatedTotal = 0;
+        const errors: string[] = [];
+        let cursor = 0;
+
+        try {
+          const worker = async () => {
+            while (cursor < capped.length) {
+              const entry = capped[cursor++];
+              if (entry.epoch !== state.epoch) {
+                state.pendingIds.delete(entry.item.id);
+                continue;
+              }
+              try {
+                const draft = await generateDraftForItem(entry.item);
+                state.pendingIds.delete(entry.item.id);
+                if (entry.epoch !== state.epoch) continue;
+                if (!draft || !draft.draftText.trim()) continue;
+
+                generatedTotal++;
+                const queued: QueuedDraft = { item: entry.item, draft, tabId };
+                if (canAutoDispatch(draft, autopilot, budget)) {
+                  scheduleAutopilot(queued);
+                } else {
+                  state.queue = [queued, ...state.queue.filter((q) => q.item.id !== draft.itemId)].slice(
+                    0,
+                    30,
+                  );
+                }
+                if (!settings.authToken) {
+                  void logActionRemote(buildActionLog(queued, 'suggested', 'copilot'), settings);
+                }
+                state.lastError = null;
+                broadcastTabState(tabId);
+              } catch (err) {
+                state.pendingIds.delete(entry.item.id);
+                const msg = err instanceof Error ? err.message : 'Tweet draft failed';
+                errors.push(msg);
+                if (generatedTotal === 0) {
+                  state.lastError = msg;
+                  broadcastTabState(tabId);
+                }
               }
             }
-            if (!draft) continue;
-            generatedTotal++;
-            const queued: QueuedDraft = { item: entry.item, draft, tabId: entry.tabId };
-            if (canAutoDispatch(draft, autopilot, budget)) {
-              scheduleAutopilot(queued);
-            } else {
-              queue = [queued, ...queue.filter((q) => q.item.id !== draft.itemId)].slice(0, 30);
-            }
-            lastError = null;
-            broadcastState();
-          } catch (err) {
-            errors.push(err instanceof Error ? err.message : 'Tweet draft failed');
+          };
+
+          const concurrency = Math.min(4, capped.length);
+          await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+          if (generatedTotal === 0 && errors.length > 0) {
+            state.lastError = errors[0];
           }
+        } finally {
+          for (const e of capped) state.pendingIds.delete(e.item.id);
+          state.scanning = false;
+          broadcastTabState(tabId);
         }
-      };
-
-      const concurrency = Math.min(4, capped.length);
-      await Promise.all(Array.from({ length: concurrency }, () => worker()));
-
-      if (generatedTotal === 0) {
-        lastError =
-          errors[0] ??
-          (queue.length === 0
-            ? `Scanned ${capped.length} post(s), none met filter (${settings.minScore}+).`
-            : null);
-      }
-    } finally {
-      scanning = false;
-      broadcastState();
-    }
+      }),
+    );
   },
-  450,
+  350,
   8,
 );
 
-async function triggerRescanOnActiveTab(): Promise<ActionResponse> {
+async function triggerRescanOnTab(targetTabId?: number): Promise<ActionResponse> {
   await ready;
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tab?.id) return { ok: false, error: 'No active tab found' };
-  const tabId = tab.id;
-  dedup.clear();
-  lastError = null;
-  scanning = true;
-  broadcastState();
+  let tabId = targetTabId;
+  if (tabId === undefined) {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    tabId = tab?.id;
+  }
+  if (tabId === undefined) return { ok: false, error: 'No active tab found' };
+
+  const state = getOrCreateTabState(tabId);
+  state.dedup.clear();
+  state.lastError = null;
+  state.scanning = true;
+  broadcastTabState(tabId);
 
   const sendScan = () =>
-    chrome.tabs.sendMessage(tabId, { type: 'SCAN_VIEWPORT_NOW' } satisfies ExtensionMessage);
+    chrome.tabs.sendMessage(tabId!, { type: 'SCAN_VIEWPORT_NOW' } satisfies ExtensionMessage);
 
   try {
     const res = (await sendScan()) as ActionResponse;
     if (!res?.ok) {
-      scanning = false;
-      lastError = res?.error ?? 'No posts detected on this tab. Scroll to load posts and retry.';
-      broadcastState();
+      state.scanning = false;
+      state.lastError = res?.error ?? 'No posts detected on this tab. Scroll to load posts and retry.';
+      broadcastTabState(tabId);
+    } else {
+      setTimeout(() => {
+        if (state.scanning && state.pendingIds.size === 0) {
+          state.scanning = false;
+          broadcastTabState(tabId!);
+        }
+      }, 3000);
     }
     return res ?? { ok: true };
   } catch {
@@ -353,25 +467,58 @@ async function triggerRescanOnActiveTab(): Promise<ActionResponse> {
       await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
       const res = (await sendScan()) as ActionResponse;
       if (!res?.ok) {
-        scanning = false;
-        lastError = res?.error ?? 'No posts detected on this tab.';
-        broadcastState();
+        state.scanning = false;
+        state.lastError = res?.error ?? 'No posts detected on this tab.';
+        broadcastTabState(tabId);
+      } else {
+        setTimeout(() => {
+          if (state.scanning && state.pendingIds.size === 0) {
+            state.scanning = false;
+            broadcastTabState(tabId!);
+          }
+        }, 3000);
       }
       return res ?? { ok: true };
     } catch (err) {
-      scanning = false;
-      lastError =
+      state.scanning = false;
+      state.lastError =
         err instanceof Error
           ? err.message
           : 'Open x.com or linkedin.com and refresh the page once.';
-      broadcastState();
-      return { ok: false, error: lastError };
+      broadcastTabState(tabId);
+      return { ok: false, error: lastErrorMessage(state.lastError) };
     }
   }
 }
 
+function lastErrorMessage(msg: string | null): string {
+  return msg ?? 'Unknown error';
+}
+
+chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+});
+
+chrome.action.onClicked.addListener(async (tab) => {
+  await ready;
+  if (tab.id !== undefined && tab.url && /https:\/\/(x\.com|twitter\.com|www\.linkedin\.com)\//.test(tab.url)) {
+    chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_OVERLAY' } satisfies ExtensionMessage).catch(() => {
+      void chrome.scripting.executeScript({ target: { tabId: tab.id! }, files: ['content.js'] });
+    });
+    return;
+  }
+  const webOrigin = DEFAULT_WEB_URL.replace(/\/$/, '');
+  await chrome.tabs.create({ url: `${webOrigin}/dashboard` }).catch(() => {});
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  tabStates.delete(tabId);
 });
 
 chrome.runtime.onMessageExternal.addListener(
@@ -387,9 +534,9 @@ chrome.runtime.onMessageExternal.addListener(
           authToken: msg.accessToken!,
           refreshToken: msg.refreshToken || settings.refreshToken,
         };
-        lastError = null;
+        for (const s of tabStates.values()) s.lastError = null;
         await persistPrefs();
-        broadcastState();
+        broadcastAllTabs();
         sendResponse({ ok: true });
       });
       return true;
@@ -404,14 +551,46 @@ chrome.runtime.onMessage.addListener(
     sender,
     sendResponse: (res: ActionResponse | { state: PanelState }) => void,
   ) => {
-    if (msg.type === 'ITEMS_OBSERVED') {
+    if (msg.type === 'ROUTE_CHANGED') {
       const tabId = sender.tab?.id;
       if (tabId === undefined) return false;
       ready.then(() => {
-        const fresh = msg.force ? msg.items : dedup.filterNew(msg.items);
-        if (msg.force) dedup.filterNew(msg.items);
+        const state = getOrCreateTabState(tabId);
+        if (state.routeKey !== msg.routeKey) {
+          state.routeKey = msg.routeKey;
+          state.epoch += 1;
+          state.queue = [];
+          state.pendingIds.clear();
+          state.dedup.clear();
+          state.scanning = false;
+          state.lastError = null;
+          broadcastTabState(tabId);
+        }
+        sendResponse({ ok: true });
+      });
+      return true;
+    }
+
+    if (msg.type === 'ITEMS_OBSERVED') {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      lastFocusedSocialTabId = tabId;
+      ready.then(() => {
+        const state = getOrCreateTabState(tabId);
+        if (msg.routeKey && state.routeKey && state.routeKey !== msg.routeKey) {
+          state.routeKey = msg.routeKey;
+          state.epoch += 1;
+          state.queue = [];
+          state.pendingIds.clear();
+          state.dedup.clear();
+        } else if (msg.routeKey && !state.routeKey) {
+          state.routeKey = msg.routeKey;
+        }
+
+        const fresh = msg.force ? msg.items : state.dedup.filterNew(msg.items);
+        if (msg.force) state.dedup.filterNew(msg.items);
         for (const item of fresh) tabByItem.set(item.id, tabId);
-        batcher.push(fresh.map((item) => ({ item, tabId })));
+        batcher.push(fresh.map((item) => ({ item, tabId, epoch: state.epoch })));
         if (msg.force) batcher.flush();
         sendResponse({ ok: true });
       });
@@ -419,44 +598,53 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (msg.type === 'RESCAN_PAGE') {
-      triggerRescanOnActiveTab().then(sendResponse);
+      triggerRescanOnTab(sender.tab?.id).then(sendResponse);
       return true;
     }
 
     if (msg.type === 'SYNC_SESSION') {
+      const tabId = sender.tab?.id ?? lastFocusedSocialTabId;
       ready
         .then(() => ensureFreshSession())
         .then((ok) => {
-          lastError = ok
+          const msgErr = ok
             ? null
             : 'No active session found. Sign in below or open localhost:3000/login.';
-          broadcastState();
-          sendResponse({ ok, error: lastError ?? undefined });
+          if (tabId !== undefined) getOrCreateTabState(tabId).lastError = msgErr;
+          broadcastAllTabs();
+          sendResponse({ ok, error: msgErr ?? undefined });
         });
       return true;
     }
 
     if (msg.type === 'LOGIN_WITH_PASSWORD') {
+      const tabId = sender.tab?.id ?? lastFocusedSocialTabId;
       ready
         .then(() => loginRemote(settings.apiBaseUrl, msg.email, msg.password))
         .then(async (session) => {
           settings = { ...settings, ...session };
-          lastError = null;
+          for (const s of tabStates.values()) s.lastError = null;
           await persistPrefs();
-          broadcastState();
-          void triggerRescanOnActiveTab();
+          broadcastAllTabs();
+          void triggerRescanOnTab(tabId);
           sendResponse({ ok: true });
         })
         .catch((err: unknown) => {
-          lastError = err instanceof Error ? err.message : 'Sign in failed';
-          broadcastState();
-          sendResponse({ ok: false, error: lastError });
+          const errStr = err instanceof Error ? err.message : 'Sign in failed';
+          if (tabId !== undefined) getOrCreateTabState(tabId).lastError = errStr;
+          broadcastAllTabs();
+          sendResponse({ ok: false, error: errStr });
         });
       return true;
     }
 
     if (msg.type === 'GET_STATE') {
-      ready.then(() => sendResponse({ state: getPanelState() }));
+      const tabId = sender.tab?.id ?? lastFocusedSocialTabId;
+      ready.then(() => {
+        const state = tabId !== undefined ? getOrCreateTabState(tabId) : undefined;
+        if (state && msg.routeKey && !state.routeKey) state.routeKey = msg.routeKey;
+        sendResponse({ state: toPanelState(state) });
+      });
       return true;
     }
 
@@ -472,44 +660,73 @@ chrome.runtime.onMessage.addListener(
           settings = { ...settings, ...next };
         }
         if (msg.autopilot) autopilot = { ...autopilot, ...msg.autopilot };
-        lastError = null;
+        if (msg.ui) uiPrefs = { ...uiPrefs, ...msg.ui };
+        for (const s of tabStates.values()) s.lastError = null;
         await persistPrefs();
-        broadcastState();
+        broadcastAllTabs();
         sendResponse({ ok: true });
       });
       return true;
     }
 
-    if (msg.type === 'DISMISS_DRAFT') {
-      ready.then(() => {
-        const target = queue.find((q) => q.item.id === msg.itemId);
-        queue = queue.filter((q) => q.item.id !== msg.itemId);
-        if (target) {
-          void logActionRemote(
-            {
-              platform: target.item.platform,
-              itemId: target.item.id,
-              itemUrl: target.item.url,
-              isDM: target.item.isDM,
-              relevanceScore: target.draft.score,
-              mode: 'copilot',
-              status: 'dismissed',
-              draftText: target.draft.draftText,
-              searchUsed: (target.draft.searchCitations?.length ?? 0) > 0,
-              visionUsed: target.item.media.length > 0,
-            },
-            settings,
-          );
+    if (msg.type === 'REGENERATE_DRAFT') {
+      const tabId = sender.tab?.id ?? lastFocusedSocialTabId;
+      if (tabId === undefined) {
+        sendResponse({ ok: false, error: 'No active tab' });
+        return false;
+      }
+      ready.then(async () => {
+        const state = getOrCreateTabState(tabId);
+        state.pendingIds.add(msg.item.id);
+        broadcastTabState(tabId);
+        try {
+          const draft = await generateDraftForItem(msg.item, {
+            bypassCache: true,
+            toneHint: msg.toneHint,
+          });
+          state.pendingIds.delete(msg.item.id);
+          if (draft && draft.draftText.trim()) {
+            const queued: QueuedDraft = { item: msg.item, draft, tabId };
+            state.queue = [queued, ...state.queue.filter((q) => q.item.id !== draft.itemId)].slice(0, 30);
+            state.lastError = null;
+            broadcastTabState(tabId);
+            sendResponse({ ok: true });
+          } else {
+            broadcastTabState(tabId);
+            sendResponse({ ok: false, error: 'Could not draft a reply for this post' });
+          }
+        } catch (err) {
+          state.pendingIds.delete(msg.item.id);
+          state.lastError = err instanceof Error ? err.message : 'Regenerate failed';
+          broadcastTabState(tabId);
+          sendResponse({ ok: false, error: state.lastError });
         }
-        broadcastState();
+      });
+      return true;
+    }
+
+    if (msg.type === 'DISMISS_DRAFT') {
+      const senderTabId = sender.tab?.id ?? tabByItem.get(msg.itemId) ?? lastFocusedSocialTabId;
+      ready.then(() => {
+        const state = senderTabId !== undefined ? getOrCreateTabState(senderTabId) : undefined;
+        const target = state?.queue.find((q) => q.item.id === msg.itemId);
+        if (state) {
+          state.queue = state.queue.filter((q) => q.item.id !== msg.itemId);
+          broadcastTabState(senderTabId!);
+        }
+        if (target) {
+          void logActionRemote(buildActionLog(target, 'dismissed', 'copilot'), settings);
+        }
         sendResponse({ ok: true });
       });
       return true;
     }
 
     if (msg.type === 'APPROVE_DRAFT') {
+      const senderTabId = sender.tab?.id ?? tabByItem.get(msg.itemId) ?? lastFocusedSocialTabId;
       ready.then(async () => {
-        const entry = queue.find((q) => q.item.id === msg.itemId);
+        const state = senderTabId !== undefined ? getOrCreateTabState(senderTabId) : undefined;
+        const entry = state?.queue.find((q) => q.item.id === msg.itemId);
         const submit = msg.submit ?? true;
         const injectMsg: ExtensionMessage = {
           type: 'INJECT_REPLY',
@@ -528,7 +745,6 @@ chrome.runtime.onMessage.addListener(
           }));
         }
 
-        // Only if the post scrolled out of the feed DOM, navigate the SAME tab (never open new tabs)
         if (
           !res?.ok &&
           targetTabId !== undefined &&
@@ -540,27 +756,22 @@ chrome.runtime.onMessage.addListener(
         }
 
         if (res?.ok) {
-          queue = queue.filter((q) => q.item.id !== msg.itemId);
+          if (submit && state) {
+            state.queue = state.queue.filter((q) => q.item.id !== msg.itemId);
+          }
           if (entry) {
             const edited = msg.finalText.trim() !== entry.draft.draftText.trim();
             void logActionRemote(
-              {
-                platform: entry.item.platform,
-                itemId: entry.item.id,
-                itemUrl: entry.item.url,
-                isDM: entry.item.isDM,
-                relevanceScore: entry.draft.score,
-                mode: 'copilot',
-                status: edited ? 'edited_and_approved' : 'approved',
-                draftText: entry.draft.draftText,
-                finalText: msg.finalText,
-                searchUsed: (entry.draft.searchCitations?.length ?? 0) > 0,
-                visionUsed: entry.item.media.length > 0,
-              },
+              buildActionLog(
+                entry,
+                edited ? 'edited_and_approved' : 'approved',
+                'copilot',
+                msg.finalText,
+              ),
               settings,
             );
           }
-          broadcastState();
+          if (senderTabId !== undefined) broadcastTabState(senderTabId);
           sendResponse({ ok: true });
         } else {
           sendResponse({ ok: false, error: res?.error ?? 'Injection rejected' });

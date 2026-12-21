@@ -19,11 +19,26 @@ await esbuild.build({
   entryPoints: {
     sidepanel: path.join(rootDir, 'src/sidepanel/main.tsx'),
     background: path.join(rootDir, 'src/background/service-worker.ts'),
-    content: path.join(rootDir, 'src/content/index.ts'),
   },
   outdir: distDir,
   bundle: true,
   format: 'esm',
+  platform: 'browser',
+  target: 'chrome120',
+  sourcemap: !isProd,
+  define: {
+    __DT_API_URL__: JSON.stringify(apiUrl),
+    __DT_WEB_URL__: JSON.stringify(webUrl),
+  },
+});
+
+await esbuild.build({
+  entryPoints: {
+    content: path.join(rootDir, 'src/content/index.ts'),
+  },
+  outdir: distDir,
+  bundle: true,
+  format: 'iife',
   platform: 'browser',
   target: 'chrome120',
   sourcemap: !isProd,

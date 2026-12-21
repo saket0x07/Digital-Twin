@@ -85,6 +85,7 @@ function buildAuthHeaders(settings: ExtensionSettings): Record<string, string> {
 export async function processOneWithFallback(
   item: NormalizedSocialItem,
   settings: ExtensionSettings,
+  options?: { bypassCache?: boolean; toneHint?: string },
 ): Promise<DraftResult | null> {
   if (!settings.apiBaseUrl || !settings.authToken) {
     return scoreAndDraftMock([item], settings.minScore)[0] ?? null;
@@ -93,7 +94,13 @@ export async function processOneWithFallback(
   const res = await fetch(`${base}/api/agent/process-one`, {
     method: 'POST',
     headers: buildAuthHeaders(settings),
-    body: JSON.stringify({ item, minScore: settings.minScore }),
+    signal: AbortSignal.timeout(45_000),
+    body: JSON.stringify({
+      item,
+      minScore: settings.minScore,
+      bypassCache: options?.bypassCache ?? false,
+      toneHint: options?.toneHint ?? null,
+    }),
   });
   if (res.status === 401) {
     throw new ApiAuthError('API 401: Invalid or expired token');
