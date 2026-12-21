@@ -103,11 +103,118 @@ function OverlayAppInner({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [hudPos, setHudPos] = useState<{ x: number; y: number } | null>(null);
+  const [cardOffsets, setCardOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
 
+  const hudWrapRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const rafRef = useRef<number | null>(null);
 
   const routeKey = `${window.location.hostname}${window.location.pathname}`;
+
+  useEffect(() => {
+    try {
+      chrome.storage?.local?.get(['dt_hud_pos'], (res) => {
+        const saved = res?.dt_hud_pos as { x?: number; y?: number } | undefined;
+        if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
+          setHudPos({
+            x: Math.max(8, Math.min(window.innerWidth - 120, saved.x)),
+            y: Math.max(8, Math.min(window.innerHeight - 60, saved.y)),
+          });
+        }
+      });
+    } catch {
+      // ignore storage unavailable in JSDOM
+    }
+  }, []);
+
+  useEffect(() => {
+    const clampHud = () => {
+      setHudPos((prev) => {
+        if (!prev || !hudWrapRef.current) return prev;
+        const rect = hudWrapRef.current.getBoundingClientRect();
+        const nx = Math.max(8, Math.min(window.innerWidth - rect.width - 8, prev.x));
+        const ny = Math.max(8, Math.min(window.innerHeight - rect.height - 8, prev.y));
+        return nx === prev.x && ny === prev.y ? prev : { x: nx, y: ny };
+      });
+    };
+    window.addEventListener('resize', clampHud);
+    return () => window.removeEventListener('resize', clampHud);
+  }, []);
+
+  const startHudDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a, label')) return;
+    const wrap = hudWrapRef.current;
+    if (!wrap) return;
+    e.preventDefault();
+    const rect = wrap.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = rect.left;
+    const origY = rect.top;
+    let latest = { x: origX, y: origY };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const curRect = wrap.getBoundingClientRect();
+      latest = {
+        x: Math.round(Math.max(8, Math.min(window.innerWidth - curRect.width - 8, origX + dx))),
+        y: Math.round(Math.max(8, Math.min(window.innerHeight - curRect.height - 8, origY + dy))),
+      };
+      setHudPos(latest);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      try {
+        chrome.storage?.local?.set({ dt_hud_pos: latest });
+      } catch {
+        // ignore
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const resetHudPos = () => {
+    setHudPos(null);
+    try {
+      chrome.storage?.local?.remove('dt_hud_pos');
+    } catch {
+      // ignore
+    }
+  };
+
+  const startCardDrag = (itemId: string, e: React.PointerEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a')) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const base = cardOffsets[itemId] ?? { dx: 0, dy: 0 };
+
+    const onMove = (ev: PointerEvent) => {
+      setCardOffsets((prev) => ({
+        ...prev,
+        [itemId]: {
+          dx: base.dx + (ev.clientX - startX),
+          dy: base.dy + (ev.clientY - startY),
+        },
+      }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   useEffect(() => {
     chrome.runtime.sendMessage({ type: 'GET_STATE', routeKey } satisfies ExtensionMessage, (res) => {
@@ -334,6 +441,7 @@ function OverlayAppInner({
           const overXLimit = entry.item.platform === 'x' && !entry.item.isDM && text.length > 200;
           const err = errorById[entry.item.id];
           const isWhy = Boolean(whyOpen[entry.item.id]);
+          const offset = cardOffsets[entry.item.id] ?? { dx: 0, dy: 0 };
 
           return (
             <div
@@ -343,11 +451,26 @@ function OverlayAppInner({
                 else cardRefs.current.delete(entry.item.id);
               }}
               className={`dt-card ${isHigh ? 'dt-card--high' : ''}`}
-              style={{ top: pos.top, left: pos.left, width: pos.width }}
+              style={{
+                top: Math.max(8, pos.top + offset.dy),
+                left: Math.max(8, pos.left + offset.dx),
+                width: pos.width,
+              }}
               onMouseEnter={() => onHoverItem(entry.item.id)}
               onMouseLeave={() => onHoverItem(null)}
             >
-              <div className="dt-card-head">
+              <div
+                className="dt-card-head"
+                title="Drag card (double-click to snap back)"
+                onPointerDown={(e) => startCardDrag(entry.item.id, e)}
+                onDoubleClick={() =>
+                  setCardOffsets((prev) => {
+                    const copy = { ...prev };
+                    delete copy[entry.item.id];
+                    return copy;
+                  })
+                }
+              >
                 <div className="dt-author-wrap">
                   <span className={`dt-score ${isHigh ? 'dt-score--high' : ''}`}>
                     {entry.draft.score}/10
@@ -457,19 +580,55 @@ function OverlayAppInner({
           );
         })}
 
-      <div className="dt-hud-wrap">
+      <div
+        ref={hudWrapRef}
+        className={`dt-hud-wrap ${hudPos && hudPos.y < window.innerHeight * 0.42 ? 'dt-hud-wrap--below' : ''}`}
+        style={
+          hudPos
+            ? {
+                left: hudPos.x,
+                top: hudPos.y,
+                right: 'auto',
+                bottom: 'auto',
+                alignItems: hudPos.x < window.innerWidth * 0.4 ? 'flex-start' : 'flex-end',
+              }
+            : undefined
+        }
+      >
         {(showDrawer || needsReauth) && panel && (
           <div className="dt-drawer">
-            <div className="dt-row">
-              <strong>Digital Twin Copilot</strong>
-              <a
-                className="dt-link"
-                href={`${DEFAULT_WEB_URL}/dashboard`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Profile Dashboard ↗
-              </a>
+            <div
+              className="dt-row"
+              style={{ cursor: 'grab' }}
+              title="Drag assistant (double-click grip to reset)"
+              onPointerDown={startHudDrag}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <span className="dt-drag-grip" onDoubleClick={resetHudPos}>
+                  ⋮⋮
+                </span>
+                <strong>Digital Twin Copilot</strong>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {hudPos && (
+                  <button
+                    type="button"
+                    className="dt-why-btn"
+                    title="Snap back to bottom-right"
+                    onClick={resetHudPos}
+                  >
+                    Reset
+                  </button>
+                )}
+                <a
+                  className="dt-link"
+                  href={`${DEFAULT_WEB_URL}/dashboard`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Profile Dashboard ↗
+                </a>
+              </div>
             </div>
 
             {panel.lastError && <div className="dt-err">{panel.lastError}</div>}
@@ -565,7 +724,14 @@ function OverlayAppInner({
           </div>
         )}
 
-        <div className="dt-hud">
+        <div
+          className="dt-hud"
+          title="Drag anywhere (double-click grip to reset)"
+          onPointerDown={startHudDrag}
+        >
+          <span className="dt-drag-grip" onDoubleClick={resetHudPos}>
+            ⋮⋮
+          </span>
           <span
             className={`dt-dot ${
               panel?.lastError

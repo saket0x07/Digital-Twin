@@ -67,6 +67,12 @@ export const OVERLAY_STYLES = `
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.dt-card-head:active {
+  cursor: grabbing;
 }
 
 .dt-author-wrap {
@@ -303,6 +309,26 @@ export const OVERLAY_STYLES = `
   align-items: flex-end;
   gap: 10px;
   z-index: 2147483645;
+  user-select: none;
+}
+
+.dt-hud-wrap--below {
+  flex-direction: column-reverse;
+}
+
+.dt-drag-grip {
+  cursor: grab;
+  color: #7e8ea8;
+  font-size: 13px;
+  letter-spacing: -1px;
+  padding: 0 3px;
+  line-height: 1;
+  touch-action: none;
+}
+
+.dt-drag-grip:active {
+  cursor: grabbing;
+  color: #cbd5e1;
 }
 
 .dt-hud {
@@ -316,6 +342,12 @@ export const OVERLAY_STYLES = `
   border: 1px solid rgba(99, 130, 194, 0.34);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
   font-size: 12px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.dt-hud:active {
+  cursor: grabbing;
 }
 
 .dt-dot {
