@@ -140,4 +140,33 @@ describe('XAdapter DOM extraction & injection', () => {
       'Curious how you tuned chunk overlap?',
     );
   });
+
+  it('captures thread/quoted context and maps visible elements by item id', () => {
+    const dom = setGlobalDom(
+      `
+      <main>
+        <article data-testid="tweet">
+          <div data-testid="User-Name">Tanuj @tanujDE3180 · 4h</div>
+          <a href="/tanujDE3180/status/100">link</a>
+          <div data-testid="tweetText">Remove .env from git tracking first</div>
+        </article>
+        <article data-testid="tweet">
+          <div data-testid="User-Name">Sakshi @SakshiSugandhi · 4h</div>
+          <a href="/SakshiSugandhi/status/101">link</a>
+          <div>Replying to @tanujDE3180</div>
+          <div data-testid="tweetText">Use git rm --cached .env</div>
+        </article>
+      </main>
+    `,
+      'https://x.com/tanujDE3180/status/100',
+    );
+    const adapter = new XAdapter();
+    const items = adapter.scanViewport(dom.window.document, 'https://x.com');
+    assert.equal(items.length, 2);
+    assert.ok(items[1].threadContext?.some((c) => c.includes('Replying to @tanujDE3180')));
+    assert.ok(items[1].threadContext?.some((c) => c.includes('Remove .env from git tracking first')));
+    const elMap = adapter.getVisibleElementMap(dom.window.document);
+    assert.equal(elMap.size, 2);
+    assert.ok(elMap.has('100') && elMap.has('101'));
+  });
 });

@@ -109,6 +109,53 @@ function parseMetricCount(el: Element | null): number | undefined {
   return match ? Number(match[1].replaceAll(',', '')) : undefined;
 }
 
+function extractThreadContext(
+  article: Element,
+  candidates: Element[],
+  tweetTextSelector: string,
+  userNameSelector: string,
+  primaryText: string,
+  pathname: string,
+): string[] | undefined {
+  const ctx: string[] = [];
+
+  // 1. Capture quoted tweet text nested inside this card
+  const textEls = [...article.querySelectorAll(tweetTextSelector)];
+  for (const el of textEls.slice(1)) {
+    const qt = el.textContent?.trim();
+    if (qt && qt !== primaryText && !primaryText.includes(qt)) {
+      ctx.push(`Quoted post: "${qt.slice(0, 260)}"`);
+      break;
+    }
+  }
+
+  // 2. Capture "Replying to @handle" context
+  for (const div of article.querySelectorAll('div, span')) {
+    const txt = div.textContent?.trim() ?? '';
+    if (txt.startsWith('Replying to ') && txt.length < 120) {
+      ctx.push(txt);
+      break;
+    }
+  }
+
+  // 3. On /status/ detail threads, include the root/parent tweet above replies
+  if (pathname.includes('/status/') && candidates.length > 1) {
+    const idx = candidates.indexOf(article);
+    if (idx > 0) {
+      const root = candidates[0];
+      const rootText = root.querySelector(tweetTextSelector)?.textContent?.trim() ?? '';
+      const rootAuthor =
+        root.querySelector(`${userNameSelector}, [data-testid="User-Names"]`)?.textContent?.trim() ?? '';
+      if (rootText && rootText !== primaryText) {
+        const who = rootAuthor ? rootAuthor.split('·')[0].trim() : 'Original post';
+        ctx.push(`Thread parent (${who}): "${rootText.slice(0, 280)}"`);
+      }
+    }
+  }
+
+  return ctx.length > 0 ? ctx : undefined;
+}
+
 export class XAdapter implements PlatformAdapter {
   readonly platform = 'x' as const;
   private selectors: XSelectors;
@@ -155,6 +202,15 @@ export class XAdapter implements PlatformAdapter {
         if (seenIds.has(status.id)) continue;
         seenIds.add(status.id);
 
+        const threadContext = extractThreadContext(
+          article,
+          candidates,
+          this.selectors.tweetText,
+          this.selectors.userName,
+          text,
+          doc.location?.pathname ?? '',
+        );
+
         items.push({
           id: status.id,
           platform: 'x',
@@ -163,6 +219,7 @@ export class XAdapter implements PlatformAdapter {
           authorHandle: handle,
           text,
           isDM: false,
+          threadContext,
           media: extractMedia(article),
           engagement: {
             replies: parseMetricCount(article.querySelector(this.selectors.replyButton)),
@@ -230,6 +287,22 @@ export class XAdapter implements PlatformAdapter {
 
   scanNow(): NormalizedSocialItem[] {
     return this.scanViewport(document, window.location.origin, true);
+  }
+
+  getVisibleElementMap(doc: Document = document): Map<string, HTMLElement> {
+    const map = new Map<string, HTMLElement>();
+    const origin = doc.location?.origin || 'https://x.com';
+    const articles = [...doc.querySelectorAll<HTMLElement>(this.selectors.tweetArticle)].filter(
+      (a) => !a.parentElement?.closest(this.selectors.tweetArticle),
+    );
+    for (const article of articles) {
+      if (isPromotedAd(article)) continue;
+      const text = article.querySelector(this.selectors.tweetText)?.textContent?.trim() ?? '';
+      if (!text) continue;
+      const { id } = parseStatusUrl(article, origin, text);
+      if (!map.has(id)) map.set(id, article);
+    }
+    return map;
   }
 
   observeViewport(onItems: (items: NormalizedSocialItem[]) => void): () => void {

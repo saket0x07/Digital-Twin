@@ -148,6 +148,17 @@ export class LinkedInAdapter implements PlatformAdapter {
     return this.scanViewport(document, window.location.origin);
   }
 
+  getVisibleElementMap(doc: Document = document): Map<string, HTMLElement> {
+    const map = new Map<string, HTMLElement>();
+    for (const post of doc.querySelectorAll<HTMLElement>(this.selectors.feedPost)) {
+      const text = post.querySelector(this.selectors.postText)?.textContent?.trim() ?? '';
+      if (!text) continue;
+      const id = stableIdForPost(post, text);
+      if (!map.has(id)) map.set(id, post);
+    }
+    return map;
+  }
+
   observeViewport(onItems: (items: NormalizedSocialItem[]) => void): () => void {
     return observeDomChanges(document.body, () => {
       const items = this.scanViewport(document, window.location.origin);
