@@ -63,11 +63,15 @@ export interface ActionLogPayload {
   isDM: boolean;
   relevanceScore: number;
   mode: 'copilot' | 'autopilot';
-  status: 'queued' | 'approved' | 'edited_and_approved' | 'auto_posted' | 'dismissed';
+  status: 'queued' | 'suggested' | 'approved' | 'edited_and_approved' | 'auto_posted' | 'dismissed';
   draftText: string;
   finalText?: string;
   searchUsed: boolean;
   visionUsed: boolean;
+  authorName?: string;
+  authorHandle?: string;
+  postText?: string;
+  summaryBullets?: [string, string] | null;
 }
 
 export function findBannedPhrases(
