@@ -105,6 +105,7 @@ function OverlayAppInner({
   const [authBusy, setAuthBusy] = useState(false);
   const [hudPos, setHudPos] = useState<{ x: number; y: number } | null>(null);
   const [cardOffsets, setCardOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
+  const [overlayTheme, setOverlayTheme] = useState<'dark' | 'light'>('dark');
 
   const hudWrapRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -114,7 +115,7 @@ function OverlayAppInner({
 
   useEffect(() => {
     try {
-      chrome.storage?.local?.get(['dt_hud_pos'], (res) => {
+      chrome.storage?.local?.get(['dt_hud_pos', 'dt_hud_theme'], (res) => {
         const saved = res?.dt_hud_pos as { x?: number; y?: number } | undefined;
         if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
           setHudPos({
@@ -122,11 +123,26 @@ function OverlayAppInner({
             y: Math.max(8, Math.min(window.innerHeight - 60, saved.y)),
           });
         }
+        if (res?.dt_hud_theme === 'light' || res?.dt_hud_theme === 'dark') {
+          setOverlayTheme(res.dt_hud_theme);
+        }
       });
     } catch {
       // ignore storage unavailable in JSDOM
     }
   }, []);
+
+  const toggleOverlayTheme = () => {
+    setOverlayTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        chrome.storage?.local?.set({ dt_hud_theme: next });
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const clampHud = () => {
@@ -416,7 +432,7 @@ function OverlayAppInner({
   const needsReauth = Boolean(panel?.lastError && /401|expired|token/i.test(panel.lastError));
 
   return (
-    <div className="dt-layer">
+    <div className={`dt-layer ${overlayTheme === 'light' ? 'dt-theme-light' : ''}`}>
       {overlayEnabled &&
         positions.map((pos) => {
           if (pos.pendingOnly || !pos.entry) {
@@ -607,9 +623,17 @@ function OverlayAppInner({
                 <span className="dt-drag-grip" onDoubleClick={resetHudPos}>
                   ⋮⋮
                 </span>
-                <strong>Digital Twin Copilot</strong>
+                <strong className="dt-drawer-title">Digital Twin</strong>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  className="dt-why-btn"
+                  title="Switch Light / Dark editorial theme"
+                  onClick={toggleOverlayTheme}
+                >
+                  {overlayTheme === 'dark' ? 'Light' : 'Dark'}
+                </button>
                 {hudPos && (
                   <button
                     type="button"
@@ -626,7 +650,7 @@ function OverlayAppInner({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Profile Dashboard ↗
+                  Dashboard ↗
                 </a>
               </div>
             </div>
@@ -741,7 +765,7 @@ function OverlayAppInner({
                   : ''
             }`}
           />
-          <strong>
+          <strong className="dt-hud-title">
             {panel?.scanning || pendingIds.length > 0
               ? `Drafting (${pendingIds.length || queue.length})`
               : panel?.lastError
