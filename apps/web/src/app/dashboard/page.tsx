@@ -1,15 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useAuth } from '@/lib/auth-context';
 import { getSupabaseClient } from '@/lib/supabase';
-
-interface ProfileRow {
-  email?: string | null;
-  full_name?: string | null;
-  networking_goals?: string | null;
-  autopilot_consent_at?: string | null;
-  autopilot_daily_cap?: number | null;
-}
 
 interface ActivityRow {
   id: string;
@@ -48,98 +43,63 @@ function badgeClass(status: string): string {
   return 'badge';
 }
 
+function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return trimmed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export default function DashboardPage() {
-  const [profile, setProfile] = useState<ProfileRow | null>(null);
-  const [sourceCount, setSourceCount] = useState(0);
-  const [voiceSummary, setVoiceSummary] = useState<string>('');
+  const router = useRouter();
+  const {
+    status,
+    user,
+    accessToken,
+    profile,
+    profileError,
+    refreshProfile,
+  } = useAuth();
+
   const [logs, setLogs] = useState<ActivityRow[]>([]);
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [dailyCap, setDailyCap] = useState(12);
+  const [savingSafety, setSavingSafety] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [extStatus, setExtStatus] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
-
-  const connectExtension = async () => {
-    const sb = getSupabaseClient();
-    const { data } = (await sb?.auth.getSession()) ?? { data: { session: null } };
-    const session = data.session;
-    if (!session?.access_token) {
-      setExtStatus('Sign in first via Auth / Extension Sync.');
-      return;
-    }
-    const extId = process.env.NEXT_PUBLIC_EXTENSION_ID;
-    const chromeRuntime = (window as unknown as { chrome?: { runtime?: { sendMessage?: Function } } })
-      .chrome?.runtime;
-    if (extId && chromeRuntime?.sendMessage) {
-      chromeRuntime.sendMessage(
-        extId,
-        {
-          type: 'SYNC_TOKEN',
-          accessToken: session.access_token,
-          refreshToken: session.refresh_token,
-        },
-        (res: { ok?: boolean } | undefined) => {
-          setExtStatus(
-            res?.ok
-              ? 'Extension synced! Switch to X or LinkedIn to see tweet overlays.'
-              : 'Extension did not respond — copied sync token instead.',
-          );
-          if (!res?.ok) {
-            void navigator.clipboard.writeText(
-              `${session.access_token}::${session.refresh_token ?? ''}`,
-            );
-          }
-        },
-      );
-      return;
-    }
-    await navigator.clipboard.writeText(`${session.access_token}::${session.refresh_token ?? ''}`);
-    setExtStatus('Copied sync token to clipboard — paste into Extension Settings.');
-  };
+  const [retryingSession, setRetryingSession] = useState(false);
 
   useEffect(() => {
+    if (status === 'unauthenticated') {
+      router.replace('/login?next=/dashboard');
+    }
+  }, [status, router]);
+
+  useEffect(() => {
+    if (!profile) return;
+    setConsentAccepted(Boolean(profile.autopilotConsentAccepted));
+    const cap = profile.autopilotDailyCap ?? 12;
+    setDailyCap(Math.min(15, Math.max(10, cap)));
+  }, [profile]);
+
+  useEffect(() => {
+    if (status !== 'onboarding_required' && status !== 'onboarded') return;
     const sb = getSupabaseClient();
     if (!sb) return;
-    sb.auth.getUser().then(async ({ data }) => {
-      if (!data.user) return;
-      const [{ data: prof }, { count: srcCount }, { data: voices }] = await Promise.all([
-        sb
-          .from('profiles')
-          .select('email,full_name,networking_goals,autopilot_consent_at,autopilot_daily_cap')
-          .eq('id', data.user.id)
-          .single(),
-        sb
-          .from('knowledge_sources')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', data.user.id),
-        sb
-          .from('voice_fingerprints')
-          .select('platform,style_ruleset')
-          .eq('user_id', data.user.id)
-          .limit(1),
-      ]);
 
-      if (prof) {
-        const p = prof as ProfileRow;
-        setProfile({ ...p, email: p.email || data.user.email });
-        setConsentAccepted(Boolean(p.autopilot_consent_at));
-        setDailyCap(p.autopilot_daily_cap ?? 12);
-      } else {
-        setProfile({ email: data.user.email });
-      }
-      setSourceCount(srcCount ?? 0);
-      if (voices && voices[0]) {
-        const rules = (voices[0].style_ruleset ?? {}) as {
-          toneMarkers?: string[];
-          technicalDensity?: string;
-        };
-        const markers = rules.toneMarkers?.slice(0, 3).join(', ') || 'configured';
-        setVoiceSummary(`${markers} (${rules.technicalDensity || 'medium'} density)`);
-      }
-
-      // Rich query with fallback in case 0004_suggestion_records.sql isn't applied yet
+    let cancelled = false;
+    const loadLogs = async () => {
       const richRes = await sb
         .from('activity_logs')
         .select(
@@ -148,44 +108,122 @@ export default function DashboardPage() {
         .order('updated_at', { ascending: false })
         .limit(100);
 
+      if (cancelled) return;
       if (!richRes.error && richRes.data) {
         setLogs(richRes.data as ActivityRow[]);
-      } else {
-        const legacyRes = await sb
-          .from('activity_logs')
-          .select(
-            'id,platform,item_id,item_url,is_dm,relevance_score,mode,status,draft_text,final_text,search_used,vision_used,created_at',
-          )
-          .order('created_at', { ascending: false })
-          .limit(100);
-        if (legacyRes.data) setLogs(legacyRes.data as ActivityRow[]);
+        return;
       }
-    });
-  }, []);
 
-  const saveSafety = async () => {
+      const legacyRes = await sb
+        .from('activity_logs')
+        .select(
+          'id,platform,item_id,item_url,is_dm,relevance_score,mode,status,draft_text,final_text,search_used,vision_used,created_at',
+        )
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (!cancelled && legacyRes.data) {
+        setLogs(legacyRes.data as ActivityRow[]);
+      }
+    };
+
+    void loadLogs();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, user?.id]);
+
+  const connectExtension = async () => {
     const sb = getSupabaseClient();
-    if (!sb) {
-      setStatusMsg('Configure Supabase env vars to persist Autopilot settings.');
+    const { data } = (await sb?.auth.getSession()) ?? { data: { session: null } };
+    const token = data.session?.access_token || accessToken;
+    const refresh = data.session?.refresh_token || '';
+    if (!token) {
+      setExtStatus('Sign in first via Login.');
       return;
     }
-    const { data } = await sb.auth.getUser();
-    if (!data.user) {
+
+    const packed = refresh ? `${token}::${refresh}` : token;
+    const extId = process.env.NEXT_PUBLIC_EXTENSION_ID;
+    const chromeRuntime = (
+      window as unknown as { chrome?: { runtime?: { sendMessage?: Function } } }
+    ).chrome?.runtime;
+    if (extId && chromeRuntime?.sendMessage) {
+      chromeRuntime.sendMessage(
+        extId,
+        {
+          type: 'SYNC_TOKEN',
+          accessToken: token,
+          refreshToken: refresh,
+        },
+        (res: { ok?: boolean } | undefined) => {
+          setExtStatus(
+            res?.ok
+              ? 'Extension synced. Switch to X or LinkedIn to view tweet overlays.'
+              : 'Extension did not respond — copied sync token instead.',
+          );
+          if (!res?.ok) {
+            void navigator.clipboard.writeText(packed);
+          }
+        },
+      );
+      return;
+    }
+    await navigator.clipboard.writeText(packed);
+    setExtStatus('Copied sync token to clipboard — paste into the Extension drawer.');
+  };
+
+  const saveSafety = async () => {
+    setStatusMsg('');
+    if (!accessToken) {
       setStatusMsg('Sign in first.');
       return;
     }
-    const { error } = await sb.from('profiles').upsert({
-      id: data.user.id,
-      autopilot_consent_at: consentAccepted ? new Date().toISOString() : null,
-      autopilot_daily_cap: dailyCap,
-    });
-    setStatusMsg(error ? error.message : 'Safety settings updated.');
+
+    setSavingSafety(true);
+    try {
+      const res = await fetch('/api/backend/profile', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          autopilotConsentAccepted: consentAccepted,
+          autopilotDailyCap: dailyCap,
+        }),
+      });
+      const raw = await res.text();
+      if (!res.ok) {
+        let detail = `Failed to update safety settings (${res.status})`;
+        try {
+          const parsed = raw ? (JSON.parse(raw) as { detail?: string }) : {};
+          if (parsed.detail) detail = parsed.detail;
+        } catch {
+          // Keep fallback
+        }
+        setStatusMsg(detail);
+        return;
+      }
+
+      await refreshProfile();
+      setStatusMsg('Safety settings updated.');
+    } catch (err) {
+      setStatusMsg(
+        err instanceof Error ? err.message : 'Unable to save safety settings.',
+      );
+    } finally {
+      setSavingSafety(false);
+    }
   };
 
-  const approvedCount = logs.filter((l) => l.status === 'approved' || l.status === 'auto_posted').length;
+  const approvedCount = logs.filter(
+    (l) => l.status === 'approved' || l.status === 'auto_posted',
+  ).length;
   const editedCount = logs.filter((l) => l.status === 'edited_and_approved').length;
   const dismissedCount = logs.filter((l) => l.status === 'dismissed').length;
-  const suggestedOnlyCount = logs.filter((l) => l.status === 'suggested' || l.status === 'queued').length;
+  const suggestedOnlyCount = logs.filter(
+    (l) => l.status === 'suggested' || l.status === 'queued',
+  ).length;
   const totalActed = approvedCount + editedCount;
   const oneClickRate = totalActed > 0 ? Math.round((approvedCount / totalActed) * 100) : 100;
 
@@ -209,202 +247,408 @@ export default function DashboardPage() {
     });
   }, [logs, platformFilter, statusFilter, searchQuery]);
 
-  return (
-    <div>
-      <section className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <div>
-            <h2 style={{ margin: 0 }}>User Profile &amp; Digital Twin Sync</h2>
-            <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: 13 }}>
-              {profile?.full_name || profile?.email || 'Sign in to view your profile'} ·{' '}
-              <strong>{sourceCount}</strong> RAG source(s) · Voice:{' '}
-              <strong>{voiceSummary || 'default'}</strong>
-            </p>
-            {profile?.networking_goals && (
-              <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: 12 }}>
-                Goals: {profile.networking_goals}
-              </p>
-            )}
-          </div>
-          <button type="button" onClick={connectExtension}>
-            Connect Chrome Extension
-          </button>
-        </div>
-        {extStatus && <p style={{ color: 'var(--muted)', marginTop: 8 }}>{extStatus}</p>}
-
-        <hr style={{ border: 0, borderTop: '1px solid var(--border)', margin: '14px 0' }} />
-
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <input
-            type="checkbox"
-            style={{ width: 'auto', margin: 0 }}
-            checked={consentAccepted}
-            onChange={(e) => setConsentAccepted(e.target.checked)}
-          />
-          I accept the informed consent waiver for opt-in Guarded Autopilot (score ≥ 9/10 only, 45–180s jitter).
-        </label>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 10, flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 220 }}>
-            <label style={{ fontSize: 12, color: 'var(--muted)' }}>
-              Daily Autopilot Cap ({dailyCap} actions / 24h)
-            </label>
-            <input
-              type="range"
-              min={10}
-              max={15}
-              value={dailyCap}
-              onChange={(e) => setDailyCap(Number(e.target.value))}
-            />
-          </div>
-          <button onClick={saveSafety}>Save Safeguards</button>
-        </div>
-        {statusMsg && <p style={{ color: 'var(--muted)' }}>{statusMsg}</p>}
-      </section>
-
-      <div className="stats-grid">
-        <div className="stat-card">
-          <div style={{ color: 'var(--muted)', fontSize: 12 }}>Total Records</div>
-          <div className="stat-value">{logs.length}</div>
-        </div>
-        <div className="stat-card">
-          <div style={{ color: 'var(--muted)', fontSize: 12 }}>Unacted Suggestions</div>
-          <div className="stat-value">{suggestedOnlyCount}</div>
-        </div>
-        <div className="stat-card">
-          <div style={{ color: 'var(--muted)', fontSize: 12 }}>Posted (1-Click)</div>
-          <div className="stat-value">{approvedCount}</div>
-        </div>
-        <div className="stat-card">
-          <div style={{ color: 'var(--muted)', fontSize: 12 }}>Edited &amp; Posted</div>
-          <div className="stat-value">{editedCount}</div>
-        </div>
-        <div className="stat-card">
-          <div style={{ color: 'var(--muted)', fontSize: 12 }}>Skipped</div>
-          <div className="stat-value">{dismissedCount}</div>
-        </div>
-        <div className="stat-card">
-          <div style={{ color: 'var(--muted)', fontSize: 12 }}>1-Click Accuracy</div>
-          <div className="stat-value">{oneClickRate}%</div>
-        </div>
-      </div>
-
-      <section className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
-          <h2 style={{ margin: 0 }}>Per-Suggestion Profile History</h2>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <select
-              value={platformFilter}
-              onChange={(e) => setPlatformFilter(e.target.value)}
-              style={{ width: 'auto', margin: 0, padding: '6px 10px' }}
-            >
-              <option value="all">All Platforms</option>
-              <option value="x">X</option>
-              <option value="linkedin">LinkedIn</option>
-            </select>
-            <input
-              placeholder="Search author, post, or reply..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ width: 220, margin: 0, padding: '6px 10px' }}
-            />
-          </div>
-        </div>
-
-        <div className="pill-row">
-          {[
-            ['all', 'All'],
-            ['suggested', 'Suggested'],
-            ['approved', 'Posted'],
-            ['edited_and_approved', 'Edited'],
-            ['auto_posted', 'Autopilot'],
-            ['dismissed', 'Skipped'],
-          ].map(([key, label]) => (
+  if (status === 'loading') {
+    if (profileError) {
+      return (
+        <section className="band band-canvas">
+          <div className="container" style={{ maxWidth: 760 }}>
+            <div className="eyebrow">Workspace Dashboard</div>
+            <h1 className="heading-md" style={{ marginBottom: 16 }}>
+              Unable to Load Workspace
+            </h1>
+            <div className="inline-alert" role="alert" style={{ marginBottom: 24 }}>
+              {profileError}
+            </div>
             <button
-              key={key}
               type="button"
-              className={`pill ${statusFilter === key ? 'active' : ''}`}
-              onClick={() => setStatusFilter(key)}
+              disabled={retryingSession}
+              onClick={async () => {
+                setRetryingSession(true);
+                try {
+                  await refreshProfile();
+                } finally {
+                  setRetryingSession(false);
+                }
+              }}
             >
-              {label}
+              {retryingSession ? 'Retrying…' : 'Retry'}
             </button>
-          ))}
-        </div>
+          </div>
+        </section>
+      );
+    }
 
-        {filteredLogs.length === 0 ? (
-          <p style={{ color: 'var(--muted)' }}>
-            No recorded suggestions match this filter yet. Browse X or LinkedIn with the overlay active to record suggestions.
+    return (
+      <section className="band band-canvas">
+        <div className="container">
+          <div className="eyebrow">Workspace Dashboard</div>
+          <p className="body-xl" style={{ margin: 0 }}>
+            Verifying session…
           </p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Post &amp; Author</th>
-                <th>Suggested Comment</th>
-                <th>Final Posted</th>
-                <th>Signal &amp; Status</th>
-                <th>Updated</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredLogs.map((row) => {
-                const when = row.updated_at || row.created_at;
-                return (
-                  <tr key={row.id}>
-                    <td style={{ maxWidth: 270, verticalAlign: 'top' }}>
-                      <div style={{ fontWeight: 600 }}>
-                        {row.author_name || row.platform.toUpperCase()}{' '}
-                        {row.author_handle ? (
-                          <span style={{ color: 'var(--muted)', fontWeight: 400 }}>
-                            {row.author_handle}
-                          </span>
-                        ) : null}
-                      </div>
-                      {row.post_text && (
-                        <div style={{ color: 'var(--muted)', fontSize: 12, marginTop: 4 }}>
-                          {row.post_text.slice(0, 140)}
-                          {row.post_text.length > 140 ? '…' : ''}
-                        </div>
-                      )}
-                      <a
-                        href={row.item_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ fontSize: 11, display: 'inline-block', marginTop: 4 }}
-                      >
-                        Open {row.platform.toUpperCase()} Post ↗
-                      </a>
-                    </td>
-                    <td style={{ maxWidth: 260, verticalAlign: 'top' }}>
-                      {row.draft_text || <span style={{ color: 'var(--muted)' }}>—</span>}
-                    </td>
-                    <td style={{ maxWidth: 240, verticalAlign: 'top' }}>
-                      {row.final_text ? (
-                        <span>{row.final_text}</span>
-                      ) : (
-                        <span style={{ color: 'var(--muted)' }}>Not posted</span>
-                      )}
-                    </td>
-                    <td style={{ verticalAlign: 'top', whiteSpace: 'nowrap' }}>
-                      <div style={{ marginBottom: 4 }}>
-                        <span className="badge">{row.relevance_score}/10</span>{' '}
-                        {row.search_used && <span className="badge">Search</span>}{' '}
-                        {row.vision_used && <span className="badge">Vision</span>}
-                      </div>
-                      <span className={badgeClass(row.status)}>
-                        {STATUS_LABELS[row.status] ?? row.status}
-                      </span>
-                    </td>
-                    <td style={{ verticalAlign: 'top', fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>
-                      {new Date(when).toLocaleString()}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
+        </div>
       </section>
-    </div>
+    );
+  }
+
+  if (status === 'unauthenticated') {
+    return (
+      <section className="band band-canvas">
+        <div className="container">
+          <div className="eyebrow">Authentication Required</div>
+          <p className="body-xl" style={{ margin: 0 }}>
+            Redirecting to sign in…
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  const sourceCount = profile?.knowledgeSources?.length ?? 0;
+  const voiceSummary = profile?.voiceFingerprint
+    ? `${
+        profile.voiceFingerprint.toneMarkers?.slice(0, 3).join(', ') || 'configured'
+      } (${profile.voiceFingerprint.technicalDensity || 'medium'} density)`
+    : 'default';
+
+  return (
+    <>
+      <section className="band-compact band-alt band-rule-bottom">
+        <div className="container">
+          {status === 'onboarding_required' && (
+            <div
+              className="inline-alert"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 16,
+                flexWrap: 'wrap',
+                marginTop: 0,
+                marginBottom: 24,
+              }}
+            >
+              <span>
+                Finish your one-time calibration so replies cite your projects and match your voice cadence.
+              </span>
+              <Link href="/onboarding" className="btn-primary">
+                Complete Onboarding →
+              </Link>
+            </div>
+          )}
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-start',
+              gap: 24,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <div className="eyebrow">Profile &amp; Safeguards</div>
+              <h1 className="heading-md" style={{ marginBottom: 8 }}>
+                User Profile &amp; Digital Twin Sync
+              </h1>
+              <p style={{ margin: 0, color: 'var(--neutral-2)' }}>
+                {profile?.fullName || profile?.email || user?.email || 'Member'} ·{' '}
+                <strong>{sourceCount}</strong> RAG source(s) · Voice:{' '}
+                <strong>{voiceSummary}</strong>
+              </p>
+              {profile?.networkingGoals && (
+                <p className="status-note">Goals: {profile.networkingGoals}</p>
+              )}
+            </div>
+
+            <div className="cta-row">
+              <Link href="/profile" className="btn-outline">
+                Edit Profile &amp; Calibration
+              </Link>
+              <button type="button" onClick={() => void connectExtension()}>
+                Connect Chrome Extension
+              </button>
+            </div>
+          </div>
+          {extStatus && <p className="status-note">{extStatus}</p>}
+
+          <div
+            className="panel-box"
+            style={{
+              marginTop: 24,
+            }}
+          >
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                cursor: 'pointer',
+                marginBottom: 16,
+              }}
+            >
+              <input
+                type="checkbox"
+                style={{ width: 'auto', margin: 0 }}
+                checked={consentAccepted}
+                onChange={(e) => setConsentAccepted(e.target.checked)}
+              />
+              <span>
+                I accept the informed consent waiver for opt-in Guarded Autopilot (score ≥ 9/10 only, 45–180s jitter).
+              </span>
+            </label>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'flex-end',
+                gap: 24,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 240, maxWidth: 420 }}>
+                <label
+                  htmlFor="dt-daily-cap"
+                  style={{
+                    fontSize: 13,
+                    letterSpacing: '0.78px',
+                    textTransform: 'uppercase',
+                    color: 'var(--neutral-1)',
+                  }}
+                >
+                  Daily Autopilot Cap ({dailyCap} actions / 24h)
+                </label>
+                <input
+                  id="dt-daily-cap"
+                  type="range"
+                  min={10}
+                  max={15}
+                  value={dailyCap}
+                  onChange={(e) => setDailyCap(Number(e.target.value))}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={savingSafety}
+                onClick={() => void saveSafety()}
+              >
+                {savingSafety ? 'Saving…' : 'Save Safeguards'}
+              </button>
+            </div>
+            {statusMsg && <p className="status-note">{statusMsg}</p>}
+          </div>
+        </div>
+      </section>
+
+      <section className="band band-canvas">
+        <div className="container">
+          <div className="stats-grid">
+            <div className="stat-card">
+              <div className="eyebrow" style={{ marginBottom: 0 }}>
+                Total Records
+              </div>
+              <div className="stat-value">{logs.length}</div>
+            </div>
+            <div className="stat-card">
+              <div className="eyebrow" style={{ marginBottom: 0 }}>
+                Unacted
+              </div>
+              <div className="stat-value">{suggestedOnlyCount}</div>
+            </div>
+            <div className="stat-card">
+              <div className="eyebrow" style={{ marginBottom: 0 }}>
+                Posted (1-Click)
+              </div>
+              <div className="stat-value">{approvedCount}</div>
+            </div>
+            <div className="stat-card">
+              <div className="eyebrow" style={{ marginBottom: 0 }}>
+                Edited &amp; Posted
+              </div>
+              <div className="stat-value">{editedCount}</div>
+            </div>
+            <div className="stat-card">
+              <div className="eyebrow" style={{ marginBottom: 0 }}>
+                Skipped
+              </div>
+              <div className="stat-value">{dismissedCount}</div>
+            </div>
+            <div className="stat-card">
+              <div className="eyebrow" style={{ marginBottom: 0 }}>
+                1-Click Accuracy
+              </div>
+              <div className="stat-value">{oneClickRate}%</div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 16,
+              flexWrap: 'wrap',
+              marginBottom: 20,
+            }}
+          >
+            <h2 className="heading-md">Per-Suggestion Profile History</h2>
+            <div
+              style={{
+                display: 'flex',
+                gap: 12,
+                alignItems: 'center',
+                flexWrap: 'wrap',
+              }}
+            >
+              <select
+                value={platformFilter}
+                onChange={(e) => setPlatformFilter(e.target.value)}
+                style={{ width: 'auto', margin: 0, padding: '8px 12px' }}
+              >
+                <option value="all">All Platforms</option>
+                <option value="x">X</option>
+                <option value="linkedin">LinkedIn</option>
+              </select>
+              <input
+                placeholder="Search author, post, or reply..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{ width: 240, maxWidth: '100%', margin: 0, padding: '8px 12px' }}
+              />
+            </div>
+          </div>
+
+          <div className="pill-row">
+            {[
+              ['all', 'All'],
+              ['suggested', 'Suggested'],
+              ['approved', 'Posted'],
+              ['edited_and_approved', 'Edited'],
+              ['auto_posted', 'Autopilot'],
+              ['dismissed', 'Skipped'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`pill ${statusFilter === key ? 'active' : ''}`}
+                onClick={() => setStatusFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {filteredLogs.length === 0 ? (
+            <div className="panel-box-alt">
+              <p style={{ margin: 0, color: 'var(--neutral-1)' }}>
+                No recorded suggestions match this filter yet. Browse X or LinkedIn with the overlay active to record suggestions.
+              </p>
+            </div>
+          ) : (
+            <div className="panel-box" style={{ padding: '8px 20px' }}>
+              <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Post &amp; Author</th>
+                    <th>Suggested Comment</th>
+                    <th>Final Posted</th>
+                    <th>Signal &amp; Status</th>
+                    <th>Updated</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredLogs.map((row) => {
+                    const when = row.updated_at || row.created_at;
+                    const safeItemUrl = safeHttpUrl(row.item_url);
+                    return (
+                      <tr key={row.id}>
+                        <td style={{ maxWidth: 270 }}>
+                          <div style={{ fontWeight: 600 }}>
+                            {row.author_name || row.platform.toUpperCase()}{' '}
+                            {row.author_handle ? (
+                              <span style={{ color: 'var(--neutral-1)', fontWeight: 400 }}>
+                                {row.author_handle}
+                              </span>
+                            ) : null}
+                          </div>
+                          {row.post_text && (
+                            <div
+                              style={{
+                                color: 'var(--neutral-1)',
+                                fontSize: 13,
+                                marginTop: 6,
+                              }}
+                            >
+                              {row.post_text.slice(0, 140)}
+                              {row.post_text.length > 140 ? '…' : ''}
+                            </div>
+                          )}
+                          {safeItemUrl ? (
+                            <a
+                              href={safeItemUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{
+                                fontSize: 12,
+                                display: 'inline-block',
+                                marginTop: 6,
+                                textDecoration: 'underline',
+                              }}
+                            >
+                              Open {row.platform.toUpperCase()} Post ↗
+                            </a>
+                          ) : (
+                            <span
+                              style={{
+                                fontSize: 12,
+                                display: 'inline-block',
+                                marginTop: 6,
+                                color: 'var(--neutral-1)',
+                              }}
+                            >
+                              {row.platform.toUpperCase()} Post
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ maxWidth: 260 }}>
+                          {row.draft_text || <span style={{ color: 'var(--neutral-1)' }}>—</span>}
+                        </td>
+                        <td style={{ maxWidth: 240 }}>
+                          {row.final_text ? (
+                            <span>{row.final_text}</span>
+                          ) : (
+                            <span style={{ color: 'var(--neutral-1)' }}>Not posted</span>
+                          )}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <div style={{ marginBottom: 6 }}>
+                            <span className="badge">{row.relevance_score}/10</span>{' '}
+                            {row.search_used && <span className="badge">Search</span>}{' '}
+                            {row.vision_used && <span className="badge">Vision</span>}
+                          </div>
+                          <span className={badgeClass(row.status)}>
+                            {STATUS_LABELS[row.status] ?? row.status}
+                          </span>
+                        </td>
+                        <td
+                          style={{
+                            fontSize: 13,
+                            color: 'var(--neutral-1)',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {new Date(when).toLocaleString()}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </>
   );
 }

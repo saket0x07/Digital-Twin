@@ -8,8 +8,10 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
   const headers = new Headers();
   const auth = req.headers.get('authorization');
   const contentType = req.headers.get('content-type');
+  const forwardedFor = req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip');
   if (auth) headers.set('authorization', auth);
   if (contentType) headers.set('content-type', contentType);
+  if (forwardedFor) headers.set('x-forwarded-for', forwardedFor);
 
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer();
   const upstream = await fetch(target, {
@@ -27,4 +29,4 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
   });
 }
 
-export { forward as GET, forward as POST, forward as PUT, forward as DELETE };
+export { forward as GET, forward as POST, forward as PUT, forward as PATCH, forward as DELETE };
