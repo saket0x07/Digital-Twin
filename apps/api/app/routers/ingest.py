@@ -1,8 +1,10 @@
+import asyncio
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from supabase import Client
 from app.auth import get_current_user_id, get_supabase_admin
 from app.config import Settings, get_settings
-from app.models import VoiceFingerprint, VoiceIngestRequest
+from app.models import VoiceFingerprint, VoiceIngestRequest, validate_http_url
 from app.routers.agent import invalidate_profile_cache
 from app.services.ingest import (
     chunk_text,
@@ -11,6 +13,7 @@ from app.services.ingest import (
     fetch_markdown_url,
 )
 from app.services.llm_router import LLMRouter
+from app.services.profile import upsert_profile_fields
 
 router = APIRouter(prefix="/api/ingest", tags=["ingest"])
 
@@ -25,6 +28,16 @@ async def ingest_knowledge(
     db: Client = Depends(get_supabase_admin),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, int]:
+    try:
+        clean_github = validate_http_url(github_url, "github_url") or ""
+        clean_portfolio = validate_http_url(portfolio_url, "portfolio_url") or ""
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    clean_goals = networking_goals.strip()
+    if len(clean_goals) > 1000:
+        raise HTTPException(status_code=422, detail="networking_goals must be at most 1000 characters")
+
     sources: list[tuple[str, str | None, str]] = []
     if file is not None:
         raw = await file.read()
@@ -36,7 +49,7 @@ async def ingest_knowledge(
         if text:
             sources.append((kind, None, text))
 
-    for kind, url in (("github", github_url.strip()), ("portfolio", portfolio_url.strip())):
+    for kind, url in (("github", clean_github), ("portfolio", clean_portfolio)):
         if not url:
             continue
         try:
@@ -46,13 +59,17 @@ async def ingest_knowledge(
         if md:
             sources.append((kind, url, md))
 
-    if not sources and not networking_goals.strip():
+    if not sources and not clean_goals:
         raise HTTPException(status_code=400, detail="Provide a resume, URL, or networking goals")
 
-    profile_row: dict[str, str] = {"id": user_id}
-    if networking_goals.strip():
-        profile_row["networking_goals"] = networking_goals.strip()
-    db.table("profiles").upsert(profile_row, on_conflict="id").execute()
+    await asyncio.to_thread(
+        upsert_profile_fields,
+        db,
+        user_id,
+        networking_goals=clean_goals or None,
+        github_url=clean_github or None,
+        portfolio_url=clean_portfolio or None,
+    )
 
     llm = LLMRouter(settings)
     total_chunks = 0
@@ -108,6 +125,7 @@ async def ingest_voice(
             "sample_posts": body.samples,
             "style_ruleset": fp.model_dump(exclude={"bannedPhrases", "fewShotAnchors"}),
             "banned_phrases": fp.bannedPhrases,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
         },
         on_conflict="user_id,platform",
     ).execute()

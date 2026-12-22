@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.auth import get_current_user_id
 from app.config import get_settings
-from app.routers import agent, auth, config, ingest
+from app.routers import agent, auth, config, ingest, profile
 from app.services.llm_router import warm_local_embedder
 
 
@@ -37,6 +37,7 @@ async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSON
 
 
 app.include_router(auth.router)
+app.include_router(profile.router)
 app.include_router(ingest.router)
 app.include_router(agent.router)
 app.include_router(config.router)
