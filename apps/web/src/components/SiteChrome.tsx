@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
@@ -11,6 +11,73 @@ export function SiteChrome({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('dt-theme');
+      if (saved === 'light' || saved === 'dark') {
+        setTheme(saved);
+        document.documentElement.dataset.theme = saved;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const toggleTheme = (e: MouseEvent<HTMLButtonElement>) => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    );
+
+    const applyTheme = () => {
+      setTheme(next);
+      document.documentElement.dataset.theme = next;
+      try {
+        window.localStorage.setItem('dt-theme', next);
+      } catch {
+        // Ignore storage access errors
+      }
+    };
+
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => { ready: Promise<void> };
+    };
+
+    if (!doc.startViewTransition || reduceMotion) {
+      applyTheme();
+      return;
+    }
+
+    const root = document.documentElement;
+    const transition = doc.startViewTransition(() => {
+      applyTheme();
+    });
+
+    transition.ready
+      .then(() => {
+        root.animate(
+          [
+            { clipPath: `circle(0px at ${x}px ${y}px)` },
+            { clipPath: `circle(${endRadius}px at ${x}px ${y}px)` },
+          ],
+          {
+            duration: 600,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            pseudoElement: '::view-transition-new(root)',
+          },
+        );
+      })
+      .catch(() => {
+        // View transition aborted; theme already applied
+      });
+  };
 
   useEffect(() => {
     setMenuOpen(false);
@@ -37,7 +104,7 @@ export function SiteChrome({ children }: { children: ReactNode }) {
   const isLanding = pathname === '/';
 
   return (
-    <div className="page-shell page-shell--glass">
+    <div className="page-shell page-shell--glass" data-theme={theme}>
       <header className="masthead">
         <div className="container">
           <nav className="nav" aria-label="Primary navigation">
@@ -135,6 +202,17 @@ export function SiteChrome({ children }: { children: ReactNode }) {
                   </button>
                 </>
               )}
+
+              <button
+                type="button"
+                className="theme-toggle"
+                onClick={toggleTheme}
+                aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+                title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+              >
+                <span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>
+                <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+              </button>
             </div>
           </nav>
         </div>

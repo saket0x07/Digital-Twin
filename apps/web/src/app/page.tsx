@@ -1,13 +1,45 @@
 'use client';
 
+import { useEffect, useRef, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 
 export default function HomePage() {
   const { status } = useAuth();
+  const stageRef = useRef<HTMLDivElement>(null);
   const isGuest = status === 'loading' || status === 'unauthenticated';
   const isOnboardingRequired = status === 'onboarding_required';
-  const isOnboarded = status === 'onboarded';
+
+  useEffect(() => {
+    const root = stageRef.current;
+    if (!root) return;
+    const targets = Array.from(root.querySelectorAll<HTMLElement>('[data-reveal]'));
+    if (!('IntersectionObserver' in window)) {
+      targets.forEach((el) => el.classList.add('is-visible'));
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -40px 0px' },
+    );
+    targets.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
+
+  const handleWindowMouseMove = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    e.currentTarget.style.setProperty('--mx', `${x.toFixed(1)}%`);
+    e.currentTarget.style.setProperty('--my', `${y.toFixed(1)}%`);
+  };
 
   const renderPrimaryActions = () => {
     if (isGuest) {
@@ -47,7 +79,7 @@ export default function HomePage() {
   };
 
   return (
-    <div className="lp-stage">
+    <div ref={stageRef} className="lp-stage">
       {/* Sculpted monochrome chrome spheres & frosted lighting behind glass panels */}
       <div className="lp-orb lp-orb--glow-left" aria-hidden="true" />
       <div className="lp-orb lp-orb--chrome-lg" aria-hidden="true" />
@@ -59,7 +91,10 @@ export default function HomePage() {
       {/* Section 1: Frosted Glass Window Hero */}
       <section className="lp-section" style={{ paddingTop: 40 }}>
         <div className="container">
-          <div className="lp-glass-window">
+          <div
+            className="lp-glass-window lp-glass-window--interactive"
+            onMouseMove={handleWindowMouseMove}
+          >
             <div className="lp-window-bar">
               <div className="lp-dots" aria-hidden="true">
                 <span className="lp-dot lp-dot--r" />
@@ -75,20 +110,23 @@ export default function HomePage() {
             <div className="lp-window-body">
               <div className="lp-hero-grid">
                 <div>
-                  <div className="lp-eyebrow">
-                    <span className="lp-pill-tag">Growth Engine</span>
+                  <div className="lp-eyebrow lp-anim-enter lp-delay-1">
+                    <span className="lp-pill-tag" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span className="lp-live-dot" aria-hidden="true" />
+                      Growth Engine
+                    </span>
                     <span>More Active · More Comments · More Profile Views</span>
                   </div>
-                  <h1 className="lp-h1">
+                  <h1 className="lp-h1 lp-anim-enter lp-delay-2">
                     Turn Silent Scrolling Into Compounding Profile Growth.
                   </h1>
-                  <p className="lp-lead">
+                  <p className="lp-lead lp-anim-enter lp-delay-3">
                     Posting once a week rarely gets noticed. Leaving thoughtful, technically grounded replies on the right conversations every day puts your profile directly in front of founders, engineers, and peers—without spending two hours stuck in blank reply boxes.
                   </p>
 
-                  <div className="cta-row">{renderPrimaryActions()}</div>
+                  <div className="cta-row lp-anim-enter lp-delay-4">{renderPrimaryActions()}</div>
 
-                  <div className="lp-chip-row">
+                  <div className="lp-chip-row lp-anim-enter lp-delay-5">
                     <span className="lp-chip">Right-of-Tweet Glass Overlay</span>
                     <span className="lp-chip">768-Dim Local BGE RAG</span>
                     <span className="lp-chip">Anti-Echo Voice Match</span>
@@ -97,7 +135,7 @@ export default function HomePage() {
                 </div>
 
                 {/* Live Before -> Right-of-Tweet Frosted Mockup */}
-                <div className="lp-mock-feed" aria-label="Live overlay reply preview">
+                <div className="lp-mock-feed lp-anim-enter lp-delay-3" aria-label="Live overlay reply preview">
                   <div className="lp-mock-tweet">
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                       <strong style={{ color: '#f5f5f5', fontSize: 13 }}>@infra_founder · X Thread</strong>
@@ -109,6 +147,9 @@ export default function HomePage() {
                   </div>
 
                   <div className="lp-mock-overlay">
+                    <div className="lp-scan-track" aria-hidden="true">
+                      <div className="lp-scan-bar" />
+                    </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <span className="lp-pill-tag" style={{ background: '#ffffff', color: '#090a0d', borderColor: '#ffffff', fontWeight: 700 }}>
@@ -122,6 +163,7 @@ export default function HomePage() {
                     </div>
                     <p className="lp-body" style={{ color: '#f5f5f5', marginBottom: 14 }}>
                       &ldquo;Hit the exact same wall with 768-dim BGE vectors—pre-filtering by user_id before HNSW scan and batching ONNX inference cut our p95 by ~60%. Happy to share our migration index config.&rdquo;
+                      <span className="lp-cursor" aria-hidden="true" />
                     </p>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <span style={{ fontSize: 11, color: '#a8aeb9' }}>189 / 200 chars · Zero AI clichés</span>
@@ -154,7 +196,7 @@ export default function HomePage() {
           </div>
 
           <div className="lp-two-col">
-            <div className="lp-glass-card lp-glass-card--subtle">
+            <div className="lp-glass-card lp-glass-card--subtle lp-stagger-1" data-reveal>
               <div className="lp-eyebrow" style={{ color: '#a8aeb9' }}>The Problem Today</div>
               <h3 className="lp-h3">3 Bottlenecks Killing Your Reach</h3>
               <ul className="lp-list" style={{ marginTop: 18 }}>
@@ -179,7 +221,7 @@ export default function HomePage() {
               </ul>
             </div>
 
-            <div className="lp-glass-card">
+            <div className="lp-glass-card lp-stagger-2" data-reveal>
               <div className="lp-eyebrow" style={{ color: '#e5e7eb' }}>How Digital Twin Solves It</div>
               <h3 className="lp-h3">Engineered for High-Signal Velocity</h3>
               <ul className="lp-list" style={{ marginTop: 18 }}>
@@ -220,8 +262,18 @@ export default function HomePage() {
             </p>
           </div>
 
+          <div className="lp-flywheel-bar" data-reveal>
+            <span className="lp-flywheel-pill">1. More Active</span>
+            <span className="lp-flywheel-arrow" aria-hidden="true">→</span>
+            <span className="lp-flywheel-pill">2. More Comments</span>
+            <span className="lp-flywheel-arrow" aria-hidden="true">→</span>
+            <span className="lp-flywheel-pill">3. More Profile Views</span>
+            <span className="lp-flywheel-arrow" aria-hidden="true">→</span>
+            <span className="lp-flywheel-pill">4. Inbound DMs</span>
+          </div>
+
           <div className="lp-four-col">
-            <article className="lp-glass-card">
+            <article className="lp-glass-card lp-stagger-1" data-reveal>
               <div className="lp-step-num">01</div>
               <h3 className="lp-h3">10–15× Higher Activity</h3>
               <p className="lp-body">
@@ -229,7 +281,7 @@ export default function HomePage() {
               </p>
             </article>
 
-            <article className="lp-glass-card">
+            <article className="lp-glass-card lp-stagger-2" data-reveal>
               <div className="lp-step-num">02</div>
               <h3 className="lp-h3">Top-of-Thread Placement</h3>
               <p className="lp-body">
@@ -237,7 +289,7 @@ export default function HomePage() {
               </p>
             </article>
 
-            <article className="lp-glass-card">
+            <article className="lp-glass-card lp-stagger-3" data-reveal>
               <div className="lp-step-num">03</div>
               <h3 className="lp-h3">Curiosity Profile Clicks</h3>
               <p className="lp-body">
@@ -245,7 +297,7 @@ export default function HomePage() {
               </p>
             </article>
 
-            <article className="lp-glass-card">
+            <article className="lp-glass-card lp-stagger-4" data-reveal>
               <div className="lp-step-num">04</div>
               <h3 className="lp-h3">Inbound Followers &amp; DMs</h3>
               <p className="lp-body">
@@ -254,7 +306,7 @@ export default function HomePage() {
             </article>
           </div>
 
-          <div className="lp-metric-strip">
+          <div className="lp-metric-strip" data-reveal>
             <div className="lp-metric-box">
               <div className="lp-metric-num">1–10</div>
               <p className="lp-body">Automated relevance triage filters feed clutter against your stated goals.</p>
@@ -286,7 +338,7 @@ export default function HomePage() {
           </div>
 
           <div className="lp-three-col">
-            <div className="lp-glass-card">
+            <div className="lp-glass-card lp-stagger-1" data-reveal>
               <div className="lp-eyebrow">Step 01 · One-Time Setup</div>
               <h3 className="lp-h3">Knowledge &amp; Goals RAG</h3>
               <p className="lp-body">
@@ -294,7 +346,7 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="lp-glass-card">
+            <div className="lp-glass-card lp-stagger-2" data-reveal>
               <div className="lp-eyebrow">Step 02 · Style Match</div>
               <h3 className="lp-h3">Voice Fingerprint</h3>
               <p className="lp-body">
@@ -302,7 +354,7 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="lp-glass-card">
+            <div className="lp-glass-card lp-stagger-3" data-reveal>
               <div className="lp-eyebrow">Step 03 · Daily Copilot</div>
               <h3 className="lp-h3">Overlay + Safeguarded Audit</h3>
               <p className="lp-body">
@@ -316,7 +368,11 @@ export default function HomePage() {
       {/* Section 5: Closing Glassmorphic CTA */}
       <section className="lp-section" style={{ paddingBottom: 88 }}>
         <div className="container">
-          <div className="lp-glass-window">
+          <div
+            className="lp-glass-window lp-glass-window--interactive"
+            data-reveal
+            onMouseMove={handleWindowMouseMove}
+          >
             <div className="lp-window-body">
               <div className="lp-hero-grid">
                 <div>

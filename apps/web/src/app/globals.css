@@ -1571,3 +1571,627 @@ td {
   color: #d6dae2;
 }
 
+/* ==========================================================================
+   Motion Graphics & Scroll-Reveal Animations (Landing Page)
+   ========================================================================== */
+@keyframes lpFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-18px, 24px, 0) scale(1.04);
+  }
+}
+
+@keyframes lpFloatReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(16px, -22px, 0) scale(0.96);
+  }
+}
+
+@keyframes lpRingOrbit {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.05);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes lpSheenSweep {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(230%) skewX(-18deg);
+  }
+}
+
+@keyframes lpFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes lpPulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.65);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.18);
+    box-shadow: 0 0 0 6px rgba(255, 255, 255, 0);
+  }
+}
+
+@keyframes lpScanBar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+@keyframes lpBlink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.lp-orb--chrome-lg {
+  animation: lpFloatSlow 14s ease-in-out infinite;
+  will-change: transform;
+}
+
+.lp-orb--chrome-sm {
+  animation: lpFloatReverse 9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.lp-orb--ring {
+  animation: lpRingOrbit 28s linear infinite;
+  will-change: transform;
+}
+
+.lp-orb--glow-left {
+  animation: lpFloatReverse 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.lp-orb--mid {
+  animation: lpFloatSlow 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.lp-orb--lower {
+  animation: lpFloatReverse 15s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Interactive cursor spotlight + sheen sweep on hero/closing glass windows */
+.lp-glass-window--interactive {
+  --mx: 50%;
+  --my: 50%;
+  position: relative;
+}
+
+.lp-glass-window--interactive::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    520px circle at var(--mx) var(--my),
+    rgba(255, 255, 255, 0.11) 0%,
+    rgba(255, 255, 255, 0.03) 35%,
+    transparent 70%
+  );
+  z-index: 1;
+  transition: opacity 0.25s ease;
+}
+
+.lp-glass-window--interactive::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 100%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 100%
+  );
+  animation: lpSheenSweep 9s ease-in-out infinite;
+  z-index: 1;
+}
+
+.lp-glass-window--interactive > * {
+  position: relative;
+  z-index: 2;
+}
+
+/* Staggered hero entrance */
+.lp-anim-enter {
+  opacity: 0;
+  animation: lpFadeUp 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.lp-delay-1 { animation-delay: 0.08s; }
+.lp-delay-2 { animation-delay: 0.18s; }
+.lp-delay-3 { animation-delay: 0.28s; }
+.lp-delay-4 { animation-delay: 0.38s; }
+.lp-delay-5 { animation-delay: 0.48s; }
+
+/* Scroll-triggered reveal */
+[data-reveal] {
+  opacity: 0;
+  transform: translate3d(0, 24px, 0);
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+[data-reveal].is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.lp-stagger-1 { transition-delay: 0.05s; }
+.lp-stagger-2 { transition-delay: 0.14s; }
+.lp-stagger-3 { transition-delay: 0.23s; }
+.lp-stagger-4 { transition-delay: 0.32s; }
+
+/* Elevated frosted card hover */
+.lp-glass-card,
+.lp-metric-box {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.28s ease,
+    box-shadow 0.28s ease,
+    background-color 0.28s ease;
+}
+
+.lp-glass-card:hover,
+.lp-metric-box:hover {
+  transform: translate3d(0, -5px, 0);
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+/* Primary button gleam */
+.lp-btn-glass-primary {
+  position: relative;
+  overflow: hidden;
+}
+
+.lp-btn-glass-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 50%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.55),
+    transparent
+  );
+  transform: translateX(-140%) skewX(-20deg);
+  transition: transform 0.55s ease;
+  pointer-events: none;
+}
+
+.lp-btn-glass-primary:hover::after {
+  transform: translateX(240%) skewX(-20deg);
+}
+
+/* Live signal indicator & animated scan bar in hero mockup */
+.lp-live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #ffffff;
+  animation: lpPulseDot 2s ease-in-out infinite;
+}
+
+.lp-scan-track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 9999px;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.lp-scan-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 48%;
+  background: linear-gradient(90deg, transparent, #ffffff, transparent);
+  animation: lpScanBar 2.6s ease-in-out infinite;
+}
+
+.lp-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 13px;
+  background: #ffffff;
+  margin-left: 3px;
+  vertical-align: -2px;
+  animation: lpBlink 1s steps(1) infinite;
+}
+
+/* Animated stage connector ticker in Growth Flywheel */
+.lp-flywheel-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: #c7ccd6;
+}
+
+.lp-flywheel-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.lp-flywheel-arrow {
+  color: rgba(255, 255, 255, 0.55);
+  animation: lpPulseDot 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-orb--chrome-lg,
+  .lp-orb--chrome-sm,
+  .lp-orb--ring,
+  .lp-orb--glow-left,
+  .lp-orb--mid,
+  .lp-orb--lower,
+  .lp-glass-window--interactive::after,
+  .lp-live-dot,
+  .lp-scan-bar,
+  .lp-cursor,
+  .lp-flywheel-arrow {
+    animation: none !important;
+  }
+
+  .lp-anim-enter,
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ==========================================================================
+   Theme Switch Button & Light Frosted Glassmorphism Theme
+   ========================================================================== */
+.page-shell--glass {
+  transition: background 0.3s ease, color 0.3s ease;
+}
+
+.page-shell--glass .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f5f5;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.page-shell--glass .theme-toggle:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+
+.page-shell--glass[data-theme="light"] {
+  color-scheme: light;
+  --primary: #111318;
+  --canvas: #f4f5f7;
+  --surface-alt: rgba(255, 255, 255, 0.55);
+  --surface-raised: rgba(0, 0, 0, 0.1);
+  --neutral-1: #5a606d;
+  --neutral-2: #2f333d;
+  --neutral-3: rgba(255, 255, 255, 0.62);
+  --border: rgba(0, 0, 0, 0.12);
+  --text: #111318;
+  --muted: #5a606d;
+  background: radial-gradient(circle at 18% 12%, #ffffff 0%, #eff1f5 52%, #e2e5ec 100%);
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .masthead {
+  background: rgba(248, 249, 252, 0.76);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.09);
+}
+
+.page-shell--glass[data-theme="light"] .brand-mark,
+.page-shell--glass[data-theme="light"] .nav-links a,
+.page-shell--glass[data-theme="light"] .nav-signout,
+.page-shell--glass[data-theme="light"] .nav-toggle,
+.page-shell--glass[data-theme="light"] .theme-toggle,
+.page-shell--glass[data-theme="light"] h1,
+.page-shell--glass[data-theme="light"] h2,
+.page-shell--glass[data-theme="light"] h3,
+.page-shell--glass[data-theme="light"] h4,
+.page-shell--glass[data-theme="light"] a {
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .nav-signout,
+.page-shell--glass[data-theme="light"] .nav-toggle,
+.page-shell--glass[data-theme="light"] .theme-toggle {
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(0, 0, 0, 0.16);
+}
+
+.page-shell--glass[data-theme="light"] .nav-signout:hover:not(:disabled),
+.page-shell--glass[data-theme="light"] .theme-toggle:hover {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(0, 0, 0, 0.3);
+  color: #000000;
+}
+
+.page-shell--glass[data-theme="light"] .site-footer {
+  background: rgba(244, 245, 248, 0.88);
+  border-top: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.page-shell--glass[data-theme="light"] .footer-brand,
+.page-shell--glass[data-theme="light"] .footer-links a {
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .lp-orb--chrome-lg {
+  background: radial-gradient(circle at 32% 28%, #ffffff 0%, #dfe3ea 32%, #a8b0be 68%, #6c7482 100%);
+  opacity: 0.55;
+}
+
+.page-shell--glass[data-theme="light"] .lp-orb--chrome-sm {
+  background: radial-gradient(circle at 30% 30%, #ffffff 0%, #e4e7ed 35%, #9ea6b4 80%, #6f7785 100%);
+  opacity: 0.72;
+}
+
+.page-shell--glass[data-theme="light"] .lp-orb--ring {
+  border-color: rgba(160, 168, 182, 0.38);
+  box-shadow: inset 0 0 28px rgba(255, 255, 255, 0.9), 0 0 40px rgba(130, 138, 154, 0.16);
+}
+
+.page-shell--glass[data-theme="light"] .lp-glass-window,
+.page-shell--glass[data-theme="light"] .lp-glass-card,
+.page-shell--glass[data-theme="light"] .panel-box,
+.page-shell--glass[data-theme="light"] .panel-framed,
+.page-shell--glass[data-theme="light"] .panel-box-alt,
+.page-shell--glass[data-theme="light"] .editorial-plate,
+.page-shell--glass[data-theme="light"] .workflow-card,
+.page-shell--glass[data-theme="light"] .stat-card,
+.page-shell--glass[data-theme="light"] .lp-metric-box {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.5) 100%);
+  border-color: rgba(0, 0, 0, 0.1);
+  box-shadow:
+    0 20px 50px rgba(17, 19, 24, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.page-shell--glass[data-theme="light"] .lp-window-bar {
+  background: rgba(255, 255, 255, 0.55);
+  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+.page-shell--glass[data-theme="light"] .lp-h1,
+.page-shell--glass[data-theme="light"] .lp-h2,
+.page-shell--glass[data-theme="light"] .lp-h3,
+.page-shell--glass[data-theme="light"] .lp-list-title,
+.page-shell--glass[data-theme="light"] .lp-metric-num,
+.page-shell--glass[data-theme="light"] .stat-value {
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .lp-lead,
+.page-shell--glass[data-theme="light"] .lp-body,
+.page-shell--glass[data-theme="light"] .lp-eyebrow,
+.page-shell--glass[data-theme="light"] .lp-flywheel-bar {
+  color: #414652;
+}
+
+.page-shell--glass[data-theme="light"] .lp-step-num {
+  color: rgba(17, 19, 24, 0.35);
+}
+
+.page-shell--glass[data-theme="light"] .lp-pill-tag,
+.page-shell--glass[data-theme="light"] .lp-chip,
+.page-shell--glass[data-theme="light"] .lp-flywheel-pill {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(0, 0, 0, 0.14);
+  color: #1d2028;
+}
+
+.page-shell--glass[data-theme="light"] .lp-mock-tweet {
+  background: rgba(255, 255, 255, 0.8);
+  border-color: rgba(0, 0, 0, 0.1);
+}
+
+.page-shell--glass[data-theme="light"] .lp-mock-overlay {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94) 0%, rgba(242, 244, 248, 0.82) 100%);
+  border-color: rgba(0, 0, 0, 0.14);
+  box-shadow: 0 14px 36px rgba(17, 19, 24, 0.1);
+}
+
+.page-shell--glass[data-theme="light"] .lp-mock-tweet strong,
+.page-shell--glass[data-theme="light"] .lp-mock-overlay p,
+.page-shell--glass[data-theme="light"] .lp-mock-overlay span {
+  color: #111318 !important;
+}
+
+.page-shell--glass[data-theme="light"] .lp-list-item {
+  border-top-color: rgba(0, 0, 0, 0.08);
+}
+
+.page-shell--glass[data-theme="light"] .lp-btn-glass-primary,
+.page-shell--glass[data-theme="light"] button,
+.page-shell--glass[data-theme="light"] .btn-primary {
+  background: #111318;
+  border-color: #111318;
+  color: #ffffff;
+}
+
+.page-shell--glass[data-theme="light"] .lp-btn-glass-primary:hover,
+.page-shell--glass[data-theme="light"] button:hover:not(:disabled),
+.page-shell--glass[data-theme="light"] .btn-primary:hover:not(:disabled) {
+  background: #2b2f3a;
+  border-color: #2b2f3a;
+  color: #ffffff;
+}
+
+.page-shell--glass[data-theme="light"] .lp-btn-glass-outline,
+.page-shell--glass[data-theme="light"] button.secondary,
+.page-shell--glass[data-theme="light"] .btn-outline,
+.page-shell--glass[data-theme="light"] .btn-sm-outline {
+  background: rgba(255, 255, 255, 0.65);
+  border-color: rgba(0, 0, 0, 0.2);
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] label {
+  color: #1f232b;
+}
+
+.page-shell--glass[data-theme="light"] input,
+.page-shell--glass[data-theme="light"] textarea,
+.page-shell--glass[data-theme="light"] select {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(0, 0, 0, 0.16);
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] input::placeholder,
+.page-shell--glass[data-theme="light"] textarea::placeholder {
+  color: #747a88;
+}
+
+.page-shell--glass[data-theme="light"] select option {
+  background: #ffffff;
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .inline-alert {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(0, 0, 0, 0.16);
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .pill {
+  background: rgba(255, 255, 255, 0.65);
+  border-color: rgba(0, 0, 0, 0.16);
+  color: #2f333d;
+}
+
+.page-shell--glass[data-theme="light"] .pill.active {
+  background: #111318;
+  border-color: #111318;
+  color: #ffffff;
+}
+
+.page-shell--glass[data-theme="light"] .badge {
+  background: rgba(255, 255, 255, 0.7);
+  border-color: rgba(0, 0, 0, 0.16);
+  color: #1f232b;
+}
+
+.page-shell--glass[data-theme="light"] .badge-ok {
+  background: #111318;
+  border-color: #111318;
+  color: #ffffff;
+}
+
+.page-shell--glass[data-theme="light"] th {
+  color: #5a606d;
+  border-bottom-color: rgba(0, 0, 0, 0.16);
+}
+
+.page-shell--glass[data-theme="light"] td {
+  color: #1f232b;
+  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+.page-shell--glass[data-theme="light"] .code-block {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(0, 0, 0, 0.12);
+  color: #1f232b;
+}
+
+.page-shell--glass[data-theme="light"] .lp-live-dot,
+.page-shell--glass[data-theme="light"] .lp-cursor {
+  background: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .lp-scan-track {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.page-shell--glass[data-theme="light"] .lp-scan-bar {
+  background: linear-gradient(90deg, transparent, #111318, transparent);
+}
+
+/* ==========================================================================
+   Theme Transition (Clean Circular Reveal From Toggle Button)
+   ========================================================================== */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+  will-change: clip-path;
+}
+
