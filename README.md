@@ -126,6 +126,15 @@ uv run python -m pytest
 
 ### 4. Run Locally
 
+#### Optional: Local LLM Sidecar (`Qwen2.5-1.5B` via `llama-server`)
+To run scoring and drafting completely offline with zero OpenRouter credits:
+1. Ensure `llama-server` (`llama.cpp` prebuilt CPU binary) is on your `PATH`.
+2. Start the sidecar pointing at your `.gguf` file (default: `/mnt/newvolume/PROJECTS/Kypson Task/models/qwen2.5-1.5b-instruct-q4_k_m.gguf`):
+```bash
+./scripts/start-local-llm.sh
+```
+3. In the Chrome extension (**Settings → AI Engine / Provider**), select **Local**, **Auto** (local first, OpenRouter fallback/vision), or **OpenRouter**.
+
 ```bash
 # Terminal 1 — FastAPI AI Backend (port 8000)
 cd apps/api && uv run python -m uvicorn app.main:app --reload --port 8000
@@ -152,6 +161,7 @@ npm run dev --workspace=@digital-twin/web
 | `POST` | `/api/agent/process-batch` | Triage (`1–10`), RAG lookup, conditional search/vision, batched drafting |
 | `POST` | `/api/agent/log-action` | Persist approvals, edits, dismissals, and Autopilot posts to `activity_logs` |
 | `GET` | `/api/config/selectors` | Serve remote DOM selector overrides without extension resubmission |
+| `GET` | `/api/config/llm` | Probe local `llama-server` availability, active model, latency, and OpenRouter status |
 
 ---
 
