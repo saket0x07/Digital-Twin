@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
 
+    llm_provider: str = "openrouter"  # "openrouter" | "local" | "auto"
+    local_llm_base_url: str = "http://127.0.0.1:8081/v1"
+    local_llm_model: str = "qwen2.5-1.5b-instruct"
+    local_llm_model_path: str = "/mnt/newvolume/PROJECTS/Kypson Task/models/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+    local_llm_timeout_sec: float = 35.0
+
     openrouter_api_key: str = ""
     llm_base_url: str = "https://openrouter.ai/api/v1"
     triage_model: str = "google/gemini-2.5-flash"

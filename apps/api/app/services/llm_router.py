@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import time
 from collections import OrderedDict
 from functools import lru_cache
 from typing import Any, Literal
@@ -9,28 +10,64 @@ from fastembed import TextEmbedding
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
 from app.config import Settings
 
+LLMProvider = Literal["local", "auto", "openrouter"]
+VALID_LLM_PROVIDERS: frozenset[str] = frozenset({"local", "auto", "openrouter"})
+
 TEXT_FREE_FALLBACKS = [
     "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "openrouter/free",
     "google/gemma-4-26b-a4b-it:free",
 ]
-VISION_FREE_FALLBACKS = ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free", "openrouter/free"]
+VISION_FREE_FALLBACKS = [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-31b-it:free",
+    "openrouter/free",
+]
 
-_CLIENT_POOL: dict[tuple[str, str], AsyncOpenAI] = {}
-_SHARED_HTTP: httpx.AsyncClient | None = None
+_CLIENT_POOL: dict[tuple[str, str, float], AsyncOpenAI] = {}
+_SHARED_HTTP_POOL: dict[float, httpx.AsyncClient] = {}
 _EMBED_CACHE: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
 _EMBED_CACHE_MAX = 256
 
 
-def _get_shared_http() -> httpx.AsyncClient:
-    global _SHARED_HTTP
-    if _SHARED_HTTP is None or _SHARED_HTTP.is_closed:
-        _SHARED_HTTP = httpx.AsyncClient(
-            timeout=10.0,
+def normalize_provider(raw: str | None, default: str = "openrouter") -> LLMProvider:
+    candidate = (raw or default or "openrouter").strip().lower()
+    if candidate in VALID_LLM_PROVIDERS:
+        return candidate  # type: ignore[return-value]
+    return "openrouter"
+
+
+def _get_shared_http(timeout_sec: float = 10.0) -> httpx.AsyncClient:
+    key = round(float(timeout_sec), 1)
+    client = _SHARED_HTTP_POOL.get(key)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=key,
             limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
         )
-    return _SHARED_HTTP
+        _SHARED_HTTP_POOL[key] = client
+    return client
+
+
+def _get_or_create_client(
+    base_url: str,
+    api_key: str,
+    timeout_sec: float,
+    headers: dict[str, str] | None = None,
+) -> AsyncOpenAI:
+    timeout_key = round(float(timeout_sec), 1)
+    cache_key = (base_url, api_key, timeout_key)
+    cached = _CLIENT_POOL.get(cache_key)
+    if cached is None:
+        cached = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            default_headers=headers or None,
+            http_client=_get_shared_http(timeout_key),
+        )
+        _CLIENT_POOL[cache_key] = cached
+    return cached
 
 
 @lru_cache(maxsize=2)
@@ -54,39 +91,89 @@ def _parse_json_lenient(raw: str) -> dict[str, Any]:
         raise
 
 
+async def check_local_llm_health(settings: Settings, timeout_sec: float = 1.5) -> dict[str, Any]:
+    """Probe the local OpenAI-compatible sidecar (/models) without blocking API startup."""
+    url = f"{settings.local_llm_base_url.rstrip('/')}/models"
+    started = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=timeout_sec) as client:
+            resp = await client.get(url)
+            latency_ms = int((time.monotonic() - started) * 1000)
+            if resp.status_code != 200:
+                return {"available": False, "model": None, "latencyMs": None}
+            payload = resp.json() if resp.content else {}
+            models = payload.get("data") or []
+            model_id = (
+                str(models[0].get("id"))
+                if models and isinstance(models[0], dict) and models[0].get("id")
+                else settings.local_llm_model
+            )
+            return {"available": True, "model": model_id, "latencyMs": latency_ms}
+    except Exception:
+        return {"available": False, "model": None, "latencyMs": None}
+
+
 class LLMRouter:
-    """OpenAI-compatible tiered router: pooled OpenRouter/local clients + cached local BGE."""
+    """Provider-aware OpenAI-compatible router: local llama-server, OpenRouter, or auto fallback."""
 
     def __init__(
         self,
         settings: Settings,
         client: AsyncOpenAI | None = None,
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ):
         self.settings = settings
-        api_key = (api_key_override or settings.openrouter_api_key or "local-llm").strip()
+        self.active_provider: LLMProvider = normalize_provider(
+            provider_override or settings.llm_provider
+        )
+        self._effective_openrouter_key = (
+            api_key_override or settings.openrouter_api_key or ""
+        ).strip()
+        self._has_openrouter_key = bool(self._effective_openrouter_key)
+        self._injected_client = client is not None
+
         if client is not None:
             self.client = client
+            self._local_client: AsyncOpenAI | None = client if self.active_provider in ("local", "auto") else None
+            self._openrouter_client: AsyncOpenAI | None = client
             return
 
-        cache_key = (settings.llm_base_url, api_key)
-        cached = _CLIENT_POOL.get(cache_key)
-        if cached is None:
-            headers = (
-                {"HTTP-Referer": "https://digitaltwin.local", "X-Title": "Digital Twin"}
-                if "openrouter.ai" in settings.llm_base_url
-                else {}
-            )
-            cached = AsyncOpenAI(
-                api_key=api_key,
-                base_url=settings.llm_base_url,
-                default_headers=headers or None,
-                http_client=_get_shared_http(),
-            )
-            _CLIENT_POOL[cache_key] = cached
-        self.client = cached
+        or_headers = (
+            {"HTTP-Referer": "https://digitaltwin.local", "X-Title": "Digital Twin"}
+            if "openrouter.ai" in settings.llm_base_url
+            else {}
+        )
+        self._openrouter_client = _get_or_create_client(
+            base_url=settings.llm_base_url,
+            api_key=self._effective_openrouter_key or "local-llm",
+            timeout_sec=10.0,
+            headers=or_headers,
+        )
+        self._local_client = _get_or_create_client(
+            base_url=settings.local_llm_base_url,
+            api_key="local-llm",
+            timeout_sec=settings.local_llm_timeout_sec,
+        )
+        self.client = (
+            self._local_client if self.active_provider == "local" else self._openrouter_client
+        )
+
+    @property
+    def is_local_only(self) -> bool:
+        return self.active_provider == "local"
+
+    @property
+    def supports_vision(self) -> bool:
+        if self.active_provider == "local":
+            return False
+        if self.active_provider == "auto":
+            return self._has_openrouter_key or "openrouter.ai" not in self.settings.llm_base_url
+        return True
 
     def model_for(self, tier: Literal["triage", "draft", "vision"]) -> str:
+        if self.active_provider == "local":
+            return self.settings.local_llm_model
         return {
             "triage": self.settings.triage_model,
             "draft": self.settings.draft_model,
@@ -94,27 +181,61 @@ class LLMRouter:
         }[tier]
 
     def _candidate_models(self, tier: Literal["triage", "draft", "vision"]) -> list[str]:
-        primary = self.model_for(tier)
+        primary = {
+            "triage": self.settings.triage_model,
+            "draft": self.settings.draft_model,
+            "vision": self.settings.vision_model,
+        }[tier]
         if "openrouter.ai" not in self.settings.llm_base_url:
             return [primary]
         extras = VISION_FREE_FALLBACKS if tier == "vision" else TEXT_FREE_FALLBACKS
         return list(dict.fromkeys([primary, *extras]))
 
-    async def complete_json(
+    async def _complete_on_local(
         self,
         tier: Literal["triage", "draft", "vision"],
         system_prompt: str,
         user_content: str | list[dict[str, Any]],
-        max_tokens: int = 480,
+        max_tokens: int,
     ) -> dict[str, Any]:
+        if tier == "vision":
+            raise ValueError("Local Qwen2.5-1.5B model is text-only and does not support vision.")
+        assert self._local_client is not None
+        resp = await self._local_client.chat.completions.create(
+            model=self.settings.local_llm_model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.2 if tier == "triage" else 0.35,
+            max_tokens=min(max_tokens, 360),
+            timeout=self.settings.local_llm_timeout_sec,
+        )
+        raw_text = resp.choices[0].message.content or ""
+        parsed = _parse_json_lenient(raw_text or "{}")
+        if not parsed:
+            raise ValueError(f"Empty JSON from local model {self.settings.local_llm_model}")
+        return parsed
+
+    async def _complete_on_openrouter(
+        self,
+        tier: Literal["triage", "draft", "vision"],
+        system_prompt: str,
+        user_content: str | list[dict[str, Any]],
+        max_tokens: int,
+    ) -> dict[str, Any]:
+        assert self._openrouter_client is not None
         last_err: Exception | None = None
         for model in self._candidate_models(tier):
             try:
-                is_reasoning_heavy = "reasoning" in model or model == "openrouter/free" or "glm" in model
+                is_reasoning_heavy = (
+                    "reasoning" in model or model == "openrouter/free" or "glm" in model
+                )
                 extra: dict[str, Any] = {}
                 if model == "openrouter/free":
                     extra["extra_body"] = {"reasoning": {"effort": "none", "exclude": True}}
-                resp = await self.client.chat.completions.create(
+                resp = await self._openrouter_client.chat.completions.create(
                     model=model,
                     messages=[
                         {"role": "system", "content": system_prompt},
@@ -156,6 +277,40 @@ class LLMRouter:
                 raise
         assert last_err is not None
         raise last_err
+
+    async def complete_json(
+        self,
+        tier: Literal["triage", "draft", "vision"],
+        system_prompt: str,
+        user_content: str | list[dict[str, Any]],
+        max_tokens: int = 480,
+    ) -> dict[str, Any]:
+        if self.active_provider == "local":
+            return await self._complete_on_local(tier, system_prompt, user_content, max_tokens)
+
+        if self.active_provider == "auto":
+            if tier == "vision":
+                if not self._has_openrouter_key and not self._injected_client:
+                    raise ValueError("Vision requires OpenRouter API key when using auto mode.")
+                return await self._complete_on_openrouter(
+                    tier, system_prompt, user_content, max_tokens
+                )
+            try:
+                return await self._complete_on_local(tier, system_prompt, user_content, max_tokens)
+            except (
+                APIConnectionError,
+                APITimeoutError,
+                APIStatusError,
+                json.JSONDecodeError,
+                ValueError,
+            ):
+                if not self._has_openrouter_key and not self._injected_client:
+                    raise
+                return await self._complete_on_openrouter(
+                    tier, system_prompt, user_content, max_tokens
+                )
+
+        return await self._complete_on_openrouter(tier, system_prompt, user_content, max_tokens)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:

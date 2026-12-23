@@ -3,7 +3,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from openai import RateLimitError
+from openai import APIConnectionError, APITimeoutError, RateLimitError
 from supabase import Client
 from app.auth import get_current_user_id, get_supabase_admin
 from app.config import Settings, get_settings
@@ -17,7 +17,7 @@ from app.models import (
     SingleProcessResponse,
     VoiceFingerprint,
 )
-from app.services.llm_router import LLMRouter
+from app.services.llm_router import LLMRouter, VALID_LLM_PROVIDERS
 from app.services.orchestrator import draft_batch, process_single_item, triage_items
 from app.services.search import SearchService
 
@@ -169,10 +169,20 @@ async def process_one(
     db: Client = Depends(get_supabase_admin),
     settings: Settings = Depends(get_settings),
     x_openrouter_key: str | None = Header(default=None),
+    x_llm_provider: str | None = Header(default=None),
 ) -> SingleProcessResponse:
+    if x_llm_provider and x_llm_provider.strip().lower() not in VALID_LLM_PROVIDERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid x-llm-provider '{x_llm_provider}'. Use local, auto, or openrouter.",
+        )
     enforce_rate_limit(user_id, settings.rate_limit_per_min)
     goals, voice = await asyncio.to_thread(_load_user_context, db, user_id)
-    llm = LLMRouter(settings, api_key_override=x_openrouter_key)
+    llm = LLMRouter(
+        settings,
+        api_key_override=x_openrouter_key,
+        provider_override=x_llm_provider,
+    )
     search_svc = SearchService(settings)
 
     embs = await llm.embed([body.item.text[:500]])
@@ -188,6 +198,16 @@ async def process_one(
             min_score=body.minScore,
             tone_hint=body.toneHint,
         )
+    except (APIConnectionError, APITimeoutError) as exc:
+        if llm.is_local_only:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"Local LLM server unreachable at {settings.local_llm_base_url}. "
+                    "Run ./scripts/start-local-llm.sh or switch provider to OpenRouter."
+                ),
+            ) from exc
+        raise
     except RateLimitError as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -205,19 +225,40 @@ async def process_batch(
     db: Client = Depends(get_supabase_admin),
     settings: Settings = Depends(get_settings),
     x_openrouter_key: str | None = Header(default=None),
+    x_llm_provider: str | None = Header(default=None),
 ) -> BatchProcessResponse:
+    if x_llm_provider and x_llm_provider.strip().lower() not in VALID_LLM_PROVIDERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid x-llm-provider '{x_llm_provider}'. Use local, auto, or openrouter.",
+        )
     if not body.items:
         return BatchProcessResponse(drafts=[], droppedCount=0)
 
     enforce_rate_limit(user_id, settings.rate_limit_per_min)
     goals, voice = await asyncio.to_thread(_load_user_context, db, user_id)
-    llm = LLMRouter(settings, api_key_override=x_openrouter_key)
+    llm = LLMRouter(
+        settings,
+        api_key_override=x_openrouter_key,
+        provider_override=x_llm_provider,
+    )
     search_svc = SearchService(settings)
 
-    triages, all_embeddings = await asyncio.gather(
-        triage_items(body.items, goals, llm),
-        llm.embed([it.text[:500] for it in body.items]),
-    )
+    try:
+        triages, all_embeddings = await asyncio.gather(
+            triage_items(body.items, goals, llm),
+            llm.embed([it.text[:500] for it in body.items]),
+        )
+    except (APIConnectionError, APITimeoutError) as exc:
+        if llm.is_local_only:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"Local LLM server unreachable at {settings.local_llm_base_url}. "
+                    "Run ./scripts/start-local-llm.sh or switch provider to OpenRouter."
+                ),
+            ) from exc
+        raise
 
     triage_by_id = {t.itemId: t for t in triages}
     kept_pairs = [
@@ -235,7 +276,18 @@ async def process_batch(
     kept_with_rag = [
         (it, tr, chunks) for (it, tr, _), chunks in zip(kept_pairs, rag_lists, strict=True)
     ]
-    drafts = await draft_batch(kept_with_rag, voice, llm, search_svc)
+    try:
+        drafts = await draft_batch(kept_with_rag, voice, llm, search_svc)
+    except (APIConnectionError, APITimeoutError) as exc:
+        if llm.is_local_only:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"Local LLM server unreachable at {settings.local_llm_base_url}. "
+                    "Run ./scripts/start-local-llm.sh or switch provider to OpenRouter."
+                ),
+            ) from exc
+        raise
     if drafts:
         by_id = {it.id: it for it in body.items}
         pairs = [(by_id[d.itemId], d) for d in drafts if d.itemId in by_id]

@@ -1,6 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from supabase import Client
 from app.auth import get_current_user_id, get_supabase_admin
 from app.config import Settings, get_settings
@@ -12,7 +12,7 @@ from app.services.ingest import (
     extract_voice_fingerprint,
     fetch_markdown_url,
 )
-from app.services.llm_router import LLMRouter
+from app.services.llm_router import LLMRouter, VALID_LLM_PROVIDERS
 from app.services.profile import upsert_profile_fields
 
 router = APIRouter(prefix="/api/ingest", tags=["ingest"])
@@ -114,8 +114,14 @@ async def ingest_voice(
     user_id: str = Depends(get_current_user_id),
     db: Client = Depends(get_supabase_admin),
     settings: Settings = Depends(get_settings),
+    x_llm_provider: str | None = Header(default=None),
 ) -> VoiceFingerprint:
-    llm = LLMRouter(settings)
+    if x_llm_provider and x_llm_provider.strip().lower() not in VALID_LLM_PROVIDERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid x-llm-provider '{x_llm_provider}'. Use local, auto, or openrouter.",
+        )
+    llm = LLMRouter(settings, provider_override=x_llm_provider)
     fp = await extract_voice_fingerprint(body.samples, llm)
     db.table("profiles").upsert({"id": user_id}, on_conflict="id").execute()
     db.table("voice_fingerprints").upsert(

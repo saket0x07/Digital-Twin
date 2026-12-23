@@ -24,7 +24,7 @@ from app.services.search import SearchService
 
 class RecordingLLM(LLMRouter):
     def __init__(self):
-        super().__init__(Settings(openrouter_api_key="stub"))
+        super().__init__(Settings(_env_file=None, openrouter_api_key="stub"))
         self.calls: list[str] = []
 
     async def complete_json(self, tier, system_prompt, user_content, max_tokens=260):
@@ -141,7 +141,7 @@ async def test_dm_skips_vision_and_search_when_not_flagged():
 async def test_draft_batch_generates_customized_reply_for_every_kept_post():
     class BatchLLM(LLMRouter):
         def __init__(self):
-            super().__init__(Settings(openrouter_api_key="stub"))
+            super().__init__(Settings(_env_file=None, openrouter_api_key="stub"))
 
         async def complete_json(self, tier, system_prompt, user_content, max_tokens=260):
             return {

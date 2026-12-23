@@ -114,6 +114,8 @@ async def triage_items(
 
 
 async def _describe_media(item: NormalizedSocialItem, llm: LLMRouter) -> str:
+    if not llm.supports_vision:
+        return ""
     urls = [m.url for m in item.media if m.url][:3]
     if not urls:
         return ""
@@ -183,18 +185,22 @@ async def draft_for_item(
         f"{platform_rule} {dm_rule} {angle_rule}\n"
         "Return JSON {\"draftText\": str, \"summaryBullets\": [str, str] | null, \"confidence\": int}."
     )
+    local_compact = llm.is_local_only
+    max_rag = 2 if local_compact else 4
+    trimmed_chunks = [c[:320] for c in rag_chunks[:max_rag]]
     context = {
         "replyingToAuthor": item.author,
         "authorHandle": item.authorHandle,
-        "authorsOriginalPost": item.text[:600],
-        "threadContext": (item.threadContext or [])[:3],
+        "authorsOriginalPost": item.text[:480 if local_compact else 600],
+        "threadContext": (item.threadContext or [])[:2 if local_compact else 3],
         "isDM": item.isDM,
         "dmHistory": [d.model_dump() for d in (item.dmHistory or [])],
-        "usersKnowledgeBase": rag_chunks[:4],
+        "usersKnowledgeBase": trimmed_chunks,
         "searchCitations": [c.model_dump() for c in citations],
         "visualContext": vision_summary or None,
     }
-    res = await llm.complete_json("draft", system, str(context), max_tokens=480)
+    draft_max_tokens = (220 if item.platform == "x" and not item.isDM else 320) if local_compact else 480
+    res = await llm.complete_json("draft", system, str(context), max_tokens=draft_max_tokens)
     draft_text = _extract_draft_text(res)
     if not draft_text or _is_echo_of_post(draft_text, item.text):
         retry = await _retry_non_empty_draft(item, rag_chunks, voice, llm, tone_hint=tone_hint)
@@ -330,40 +336,60 @@ async def process_single_item(
 
     # Fast single-pass path: simple text posts skip separate triage + search + vision roundtrips
     if min_score <= 2 and not has_ext_url and not has_media and not tone_hint:
-        banned = list(dict.fromkeys([*DEFAULT_BANNED_PHRASES, *voice.bannedPhrases]))
-        platform_rule = (
-            "Punchy, direct, specific to the tweet & threadContext, under 200 chars."
-            if item.platform == "x" and not item.isDM
-            else "Structured professional reply with clean paragraph breaks."
-        )
-        dm_rule = (
-            "DM: synthesize prior turns and end with an open-ended follow-up question."
-            if item.isDM
-            else ""
-        )
-        bullet_rule = (
-            "Include summaryBullets (2 concise strings)"
-            if len(item.text) > 160
-            else "summaryBullets: null"
-        )
-        system = (
-            f"Score relevance 1-10 for goals ({goals or 'AI engineering, startups'}) and draft an original first-person reply TO {item.author} in the user's exact voice.\n"
-            "NEVER repeat or echo the author's original tweet back at them. If it's a 'let's connect' post, reply introducing the user's AI/RAG background from usersKnowledgeBase.\n"
-            f"Voice: {voice.model_dump(exclude={'bannedPhrases'})}\n"
-            f"FORBIDDEN WORDS: {banned}\n"
-            f"{platform_rule} {dm_rule} {bullet_rule}\n"
-            "Return JSON {\"score\": int, \"draftText\": str, \"summaryBullets\": [str, str] | null, \"isControversialOrMeme\": bool}."
-        )
-        context = {
-            "replyingToAuthor": item.author,
-            "authorHandle": item.authorHandle,
-            "authorsOriginalPost": item.text[:600],
-            "threadContext": (item.threadContext or [])[:3],
-            "isDM": item.isDM,
-            "dmHistory": [d.model_dump() for d in (item.dmHistory or [])],
-            "usersKnowledgeBase": rag_chunks[:3],
-        }
-        res = await llm.complete_json("triage", system, str(context), max_tokens=420)
+        local_compact = llm.is_local_only
+        if local_compact:
+            short_kb = (rag_chunks[0][:180] if rag_chunks else "")
+            limit_note = "under 180 chars" if item.platform == "x" and not item.isDM else "2-3 concise sentences"
+            system = (
+                f"Reply as a real engineer ({goals[:80] or 'AI & backend'}) TO {item.author} in {limit_note}. "
+                "Do not echo their post. Return JSON {\"score\": int, \"draftText\": str}."
+            )
+            user_text = (
+                f"Author: {item.author}\n"
+                f"Post: {item.text[:320]}\n"
+                f"My background: {short_kb}"
+            )
+            res = await llm.complete_json(
+                "triage",
+                system,
+                user_text,
+                max_tokens=120 if item.platform == "x" and not item.isDM else 200,
+            )
+        else:
+            banned = list(dict.fromkeys([*DEFAULT_BANNED_PHRASES, *voice.bannedPhrases]))
+            platform_rule = (
+                "Punchy, direct, specific to the tweet & threadContext, under 200 chars."
+                if item.platform == "x" and not item.isDM
+                else "Structured professional reply with clean paragraph breaks."
+            )
+            dm_rule = (
+                "DM: synthesize prior turns and end with an open-ended follow-up question."
+                if item.isDM
+                else ""
+            )
+            bullet_rule = (
+                "Include summaryBullets (2 concise strings)"
+                if len(item.text) > 160
+                else "summaryBullets: null"
+            )
+            system = (
+                f"Score relevance 1-10 for goals ({goals or 'AI engineering, startups'}) and draft an original first-person reply TO {item.author} in the user's exact voice.\n"
+                "NEVER repeat or echo the author's original tweet back at them. If it's a 'let's connect' post, reply introducing the user's AI/RAG background from usersKnowledgeBase.\n"
+                f"Voice: {voice.model_dump(exclude={'bannedPhrases'})}\n"
+                f"FORBIDDEN WORDS: {banned}\n"
+                f"{platform_rule} {dm_rule} {bullet_rule}\n"
+                "Return JSON {\"score\": int, \"draftText\": str, \"summaryBullets\": [str, str] | null, \"isControversialOrMeme\": bool}."
+            )
+            context = {
+                "replyingToAuthor": item.author,
+                "authorHandle": item.authorHandle,
+                "authorsOriginalPost": item.text[:600],
+                "threadContext": (item.threadContext or [])[:3],
+                "isDM": item.isDM,
+                "dmHistory": [d.model_dump() for d in (item.dmHistory or [])],
+                "usersKnowledgeBase": rag_chunks[:3],
+            }
+            res = await llm.complete_json("triage", system, str(context), max_tokens=420)
         score = max(1, min(10, int(res.get("score", 5))))
         if score < min_score:
             return None
