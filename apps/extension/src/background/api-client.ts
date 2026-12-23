@@ -11,10 +11,21 @@ export const DEFAULT_API_URL =
 export const DEFAULT_WEB_URL =
   typeof __DT_WEB_URL__ !== 'undefined' ? __DT_WEB_URL__ : 'http://localhost:3000';
 
+export type LLMProviderMode = 'local' | 'auto' | 'openrouter';
+
+export interface LLMRuntimeStatus {
+  defaultProvider: LLMProviderMode;
+  localAvailable: boolean;
+  localModel: string;
+  localLatencyMs: number | null;
+  openRouterConfigured: boolean;
+}
+
 export interface ExtensionSettings {
   apiBaseUrl: string;
   authToken: string;
   refreshToken?: string;
+  llmProvider?: LLMProviderMode;
   openRouterKey?: string;
   minScore: number;
 }
@@ -72,14 +83,26 @@ export async function refreshAuthSession(
 }
 
 function buildAuthHeaders(settings: ExtensionSettings): Record<string, string> {
+  const provider: LLMProviderMode = settings.llmProvider ?? 'local';
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${settings.authToken}`,
+    'x-llm-provider': provider,
   };
-  if (settings.openRouterKey?.trim()) {
+  if (provider !== 'local' && settings.openRouterKey?.trim()) {
     headers['x-openrouter-key'] = settings.openRouterKey.trim();
   }
   return headers;
+}
+
+export async function fetchLLMConfig(apiBaseUrl: string): Promise<LLMRuntimeStatus | null> {
+  if (!apiBaseUrl) return null;
+  const base = apiBaseUrl.replace(/\/$/, '');
+  const res = await fetch(`${base}/api/config/llm`, {
+    signal: AbortSignal.timeout(3_000),
+  }).catch(() => null);
+  if (!res?.ok) return null;
+  return (await res.json().catch(() => null)) as LLMRuntimeStatus | null;
 }
 
 export async function processOneWithFallback(
@@ -94,7 +117,7 @@ export async function processOneWithFallback(
   const res = await fetch(`${base}/api/agent/process-one`, {
     method: 'POST',
     headers: buildAuthHeaders(settings),
-    signal: AbortSignal.timeout(45_000),
+    signal: AbortSignal.timeout((settings.llmProvider ?? 'local') === 'local' ? 90_000 : 45_000),
     body: JSON.stringify({
       item,
       minScore: settings.minScore,

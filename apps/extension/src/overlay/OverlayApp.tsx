@@ -106,6 +106,7 @@ function OverlayAppInner({
   const [hudPos, setHudPos] = useState<{ x: number; y: number } | null>(null);
   const [cardOffsets, setCardOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
   const [overlayTheme, setOverlayTheme] = useState<'dark' | 'light'>('dark');
+  const [llmStatusChecked, setLlmStatusChecked] = useState(false);
 
   const hudWrapRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -417,6 +418,19 @@ function OverlayAppInner({
     chrome.runtime.sendMessage(patch satisfies ExtensionMessage);
   };
 
+  useEffect(() => {
+    if (showDrawer) {
+      setLlmStatusChecked(false);
+      chrome.runtime.sendMessage(
+        { type: 'REFRESH_LLM_STATUS' } satisfies ExtensionMessage,
+        () => setLlmStatusChecked(true),
+      );
+    }
+  }, [showDrawer]);
+
+  const activeProvider = panel?.settings.llmProvider ?? 'local';
+  const llmStatus = panel?.llmStatus ?? null;
+
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setAuthBusy(true);
@@ -717,20 +731,58 @@ function OverlayAppInner({
             </label>
 
             <label className="dt-label">
-              Personal OpenRouter Key (optional BYOK)
-              <input
-                type="password"
-                className="dt-input"
-                placeholder="sk-or-v1-... (uses team host if blank)"
-                value={panel.settings.openRouterKey ?? ''}
+              AI Engine / Provider
+              <select
+                className="dt-select"
+                value={activeProvider}
                 onChange={(e) =>
                   updateSettings({
                     type: 'UPDATE_SETTINGS',
-                    settings: { openRouterKey: e.target.value },
+                    settings: {
+                      llmProvider: e.target.value as 'local' | 'auto' | 'openrouter',
+                    },
                   })
                 }
-              />
+              >
+                <option value="local">Local (Qwen 2.5 1.5B · Free &amp; Fast)</option>
+                <option value="auto">Auto (Local first, OpenRouter fallback)</option>
+                <option value="openrouter">OpenRouter (Cloud / BYOK)</option>
+              </select>
+              <span
+                style={{
+                  fontSize: 11,
+                  color: llmStatus?.localAvailable ? '#86efac' : '#9e9e9e',
+                  marginTop: 4,
+                  display: 'block',
+                }}
+              >
+                {llmStatus === null
+                  ? llmStatusChecked
+                    ? '○ Could not reach API /api/config/llm'
+                    : 'Checking local LLM status...'
+                  : llmStatus.localAvailable
+                    ? `● Local ready: ${llmStatus.localModel}${llmStatus.localLatencyMs !== null ? ` (${llmStatus.localLatencyMs}ms)` : ''}`
+                    : '○ Local offline — run bash scripts/start-local-llm.sh'}
+              </span>
             </label>
+
+            {activeProvider !== 'local' && (
+              <label className="dt-label">
+                Personal OpenRouter Key (optional BYOK)
+                <input
+                  type="password"
+                  className="dt-input"
+                  placeholder="sk-or-v1-... (uses team host if blank)"
+                  value={panel.settings.openRouterKey ?? ''}
+                  onChange={(e) =>
+                    updateSettings({
+                      type: 'UPDATE_SETTINGS',
+                      settings: { openRouterKey: e.target.value },
+                    })
+                  }
+                />
+              </label>
+            )}
 
             <div className="dt-row">
               <button

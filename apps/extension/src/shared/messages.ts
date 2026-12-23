@@ -1,5 +1,5 @@
 import type { AutopilotConfig, DraftResult, NormalizedSocialItem, PlatformId } from '@digital-twin/shared';
-import type { ExtensionSettings } from '../background/api-client.ts';
+import type { ExtensionSettings, LLMRuntimeStatus } from '../background/api-client.ts';
 import type { DailyBudgetState } from '../background/autopilot.ts';
 
 export interface QueuedDraft {
@@ -22,6 +22,7 @@ export interface PanelState {
   scanning: boolean;
   lastError: string | null;
   ui?: ExtensionUiPrefs;
+  llmStatus?: LLMRuntimeStatus | null;
 }
 
 export type ExtensionMessage =
@@ -29,6 +30,7 @@ export type ExtensionMessage =
   | { type: 'ROUTE_CHANGED'; routeKey: string }
   | { type: 'RESCAN_PAGE' }
   | { type: 'SYNC_SESSION' }
+  | { type: 'REFRESH_LLM_STATUS' }
   | { type: 'LOGIN_WITH_PASSWORD'; email: string; password: string }
   | { type: 'SCAN_VIEWPORT_NOW' }
   | { type: 'GET_STATE'; routeKey?: string }

@@ -26,6 +26,14 @@ export function App() {
 
   const queue = panel?.queue ?? [];
   const autopilotOn = Boolean(panel?.autopilot.enabled && panel?.autopilot.consentAcceptedAt);
+  const activeProvider = panel?.settings.llmProvider ?? 'local';
+  const llmStatus = panel?.llmStatus ?? null;
+
+  useEffect(() => {
+    if (showSettings) {
+      chrome.runtime.sendMessage({ type: 'REFRESH_LLM_STATUS' } satisfies ExtensionMessage);
+    }
+  }, [showSettings]);
 
   const handleAction = (entry: QueuedDraft, submit: boolean) => {
     const finalText = edits[entry.item.id] ?? entry.draft.draftText;
@@ -164,20 +172,56 @@ export function App() {
             </select>
           </label>
           <label className="muted">
-            Personal OpenRouter Key (optional BYOK)
-            <input
-              type="password"
+            AI Engine / Provider
+            <select
               className="input-field"
-              placeholder="sk-or-v1-... (uses team host if blank)"
-              value={panel.settings.openRouterKey ?? ''}
+              value={activeProvider}
               onChange={(e) =>
                 updateSettings({
                   type: 'UPDATE_SETTINGS',
-                  settings: { openRouterKey: e.target.value },
+                  settings: {
+                    llmProvider: e.target.value as 'local' | 'auto' | 'openrouter',
+                  },
                 })
               }
-            />
+            >
+              <option value="local">Local (Qwen 2.5 1.5B · Free &amp; Fast)</option>
+              <option value="auto">Auto (Local first, OpenRouter fallback)</option>
+              <option value="openrouter">OpenRouter (Cloud / BYOK)</option>
+            </select>
+            <span
+              className="muted"
+              style={{
+                display: 'block',
+                fontSize: 11,
+                marginTop: 4,
+                color: llmStatus?.localAvailable ? '#86efac' : undefined,
+              }}
+            >
+              {llmStatus === null
+                ? 'Checking local LLM status...'
+                : llmStatus.localAvailable
+                  ? `● Local ready: ${llmStatus.localModel}${llmStatus.localLatencyMs !== null ? ` (${llmStatus.localLatencyMs}ms)` : ''}`
+                  : '○ Local offline — run ./scripts/start-local-llm.sh'}
+            </span>
           </label>
+          {activeProvider !== 'local' && (
+            <label className="muted">
+              Personal OpenRouter Key (optional BYOK)
+              <input
+                type="password"
+                className="input-field"
+                placeholder="sk-or-v1-... (uses team host if blank)"
+                value={panel.settings.openRouterKey ?? ''}
+                onChange={(e) =>
+                  updateSettings({
+                    type: 'UPDATE_SETTINGS',
+                    settings: { openRouterKey: e.target.value },
+                  })
+                }
+              />
+            </label>
+          )}
           <button
             className="btn"
             onClick={() => chrome.runtime.sendMessage({ type: 'SYNC_SESSION' } satisfies ExtensionMessage)}

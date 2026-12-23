@@ -3,6 +3,7 @@ import {
   ApiAuthError,
   DEFAULT_API_URL,
   DEFAULT_WEB_URL,
+  fetchLLMConfig,
   fetchSelectorOverrides,
   logActionRemote,
   loginRemote,
@@ -10,6 +11,7 @@ import {
   processOneWithFallback,
   refreshAuthSession,
   type ExtensionSettings,
+  type LLMRuntimeStatus,
 } from './api-client.ts';
 import {
   canAutoDispatch,
@@ -46,9 +48,11 @@ let settings: ExtensionSettings = {
   apiBaseUrl: DEFAULT_API_URL,
   authToken: '',
   refreshToken: '',
+  llmProvider: 'local',
   openRouterKey: '',
   minScore: 1,
 };
+let llmStatus: LLMRuntimeStatus | null = null;
 let autopilot: AutopilotConfig = { ...DEFAULT_AUTOPILOT_CONFIG };
 let budget: DailyBudgetState = normalizeBudget(undefined);
 let uiPrefs: ExtensionUiPrefs = { overlayEnabled: true, dimSidebar: true };
@@ -83,6 +87,7 @@ function toPanelState(tabState?: TabContextState): PanelState {
     scanning: tabState?.scanning ?? false,
     lastError: tabState?.lastError ?? null,
     ui: uiPrefs,
+    llmStatus,
   };
 }
 
@@ -127,6 +132,7 @@ async function loadPrefs(): Promise<void> {
   budget = normalizeBudget(stored.dt_budget);
 
   const overrides = await fetchSelectorOverrides(settings.apiBaseUrl).catch(() => ({}));
+  llmStatus = await fetchLLMConfig(settings.apiBaseUrl).catch(() => null);
   if (Object.keys(overrides).length > 0) {
     const tabs = await chrome.tabs.query({}).catch(() => []);
     for (const tab of tabs) {
@@ -411,7 +417,9 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
             }
           };
 
-          const concurrency = Math.min(4, capped.length);
+          const provider = settings.llmProvider ?? 'local';
+          const maxWorkers = provider === 'local' ? 1 : provider === 'auto' ? 2 : 4;
+          const concurrency = Math.min(maxWorkers, capped.length);
           await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
           if (generatedTotal === 0 && errors.length > 0) {
@@ -602,6 +610,18 @@ chrome.runtime.onMessage.addListener(
       return true;
     }
 
+    if (msg.type === 'REFRESH_LLM_STATUS') {
+      ready
+        .then(() => fetchLLMConfig(settings.apiBaseUrl))
+        .then((status) => {
+          llmStatus = status;
+          broadcastAllTabs();
+          sendResponse({ ok: Boolean(status) });
+        })
+        .catch(() => sendResponse({ ok: false }));
+      return true;
+    }
+
     if (msg.type === 'SYNC_SESSION') {
       const tabId = sender.tab?.id ?? lastFocusedSocialTabId;
       ready
@@ -663,6 +683,9 @@ chrome.runtime.onMessage.addListener(
         if (msg.ui) uiPrefs = { ...uiPrefs, ...msg.ui };
         for (const s of tabStates.values()) s.lastError = null;
         await persistPrefs();
+        if (msg.settings && (msg.settings.apiBaseUrl !== undefined || msg.settings.llmProvider !== undefined)) {
+          llmStatus = await fetchLLMConfig(settings.apiBaseUrl).catch(() => null);
+        }
         broadcastAllTabs();
         sendResponse({ ok: true });
       });
