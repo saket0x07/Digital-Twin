@@ -1,8 +1,12 @@
 import type { NormalizedSocialItem } from '@digital-twin/shared';
 
 function fingerprintItem(item: NormalizedSocialItem): string {
-  const dmTail = item.dmHistory?.at(-1)?.text ?? '';
-  return `${item.text.trim()}|${item.dmHistory?.length ?? 0}|${dmTail}`;
+  if (item.isDM) {
+    const dmTail = item.dmHistory?.at(-1)?.text ?? '';
+    return `dm|${item.dmHistory?.length ?? 0}|${dmTail}`;
+  }
+  // For feed tweets/posts, key strictly by post ID so scroll/DOM expansion never regenerates.
+  return `post|${item.id}`;
 }
 
 export class ViewportDedupCache {

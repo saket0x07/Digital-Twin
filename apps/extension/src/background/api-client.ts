@@ -206,6 +206,8 @@ export async function streamOneWithFallback(
         onDelta(parsed.delta);
       } else if (eventName === 'done') {
         finalDraft = (parsed.draft as DraftResult | null) ?? null;
+      } else if (eventName === 'skip') {
+        return null;
       } else if (eventName === 'error') {
         streamError = typeof parsed.detail === 'string' ? parsed.detail : 'Streaming failed';
       }

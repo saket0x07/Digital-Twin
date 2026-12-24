@@ -42,9 +42,22 @@ function stableFallbackId(seed: string): string {
 }
 
 function isPromotedAd(article: Element): boolean {
-  for (const span of article.querySelectorAll('span')) {
-    const txt = span.textContent?.trim();
-    if (txt === 'Ad' || txt === 'Promoted') return true;
+  if (article.querySelector('[data-testid="placementTracking"]')) return true;
+  if (article.querySelector('a[href*="twclid="]')) return true;
+  for (const el of article.querySelectorAll('span, div, a')) {
+    if (el.children.length > 0) continue;
+    const txt = el.textContent?.trim() ?? '';
+    if (!txt) continue;
+    if (
+      txt === 'Ad' ||
+      txt === 'Promoted' ||
+      txt === 'Sponsored' ||
+      /^Ad\s+from\s+/i.test(txt) ||
+      /^Promoted\s+by\s+/i.test(txt) ||
+      /^Paid\s+partnership/i.test(txt)
+    ) {
+      return true;
+    }
   }
   return false;
 }
