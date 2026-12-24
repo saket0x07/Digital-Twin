@@ -29,11 +29,19 @@ class OverlayErrorBoundary extends Component<{ children: ReactNode }, { err: str
   }
   render() {
     if (this.state.err) {
+      const stale = /context invalidated/i.test(this.state.err);
       return (
         <div className="dt-hud-wrap">
           <div className="dt-hud">
             <span className="dt-dot dt-dot--err" />
-            <span>Overlay error: {this.state.err}</span>
+            <span>
+              {stale ? 'Extension reloaded — refresh this page' : `Overlay error: ${this.state.err}`}
+            </span>
+            {stale && (
+              <button className="dt-btn dt-btn-primary" onClick={() => window.location.reload()}>
+                Refresh
+              </button>
+            )}
           </div>
         </div>
       );
@@ -260,6 +268,11 @@ function OverlayAppInner({
   const dimSidebar = panel?.ui?.dimSidebar ?? true;
   const queue = panel?.queue ?? EMPTY_QUEUE;
   const pendingIds = panel?.pendingIds ?? EMPTY_IDS;
+  const pendingMeta = panel?.pendingMeta ?? {};
+  const streamingDrafts = panel?.streamingDrafts ?? {};
+  const activeStreamId = Object.keys(streamingDrafts)[0] ?? pendingIds[0] ?? null;
+  const activeTarget = activeStreamId ? pendingMeta[activeStreamId] : undefined;
+  const activeLabel = activeTarget?.handle || activeTarget?.author || '';
 
   const recomputePositions = () => {
     if (!overlayEnabled) {
@@ -323,7 +336,17 @@ function OverlayAppInner({
 
   useLayoutEffect(() => {
     recomputeRef.current();
-  }, [queue, pendingIds, overlayEnabled, edits, whyOpen]);
+  }, [queue, pendingIds, streamingDrafts, overlayEnabled, edits, whyOpen]);
+
+  // Highlight the exact tweet currently being drafted/streamed on the timeline
+  useEffect(() => {
+    if (!overlayEnabled || !activeStreamId) {
+      onHoverItem(null);
+      return;
+    }
+    onHoverItem(activeStreamId);
+    return () => onHoverItem(null);
+  }, [overlayEnabled, activeStreamId]);
 
   useEffect(() => {
     const schedule = () => {
@@ -450,7 +473,9 @@ function OverlayAppInner({
       {overlayEnabled &&
         positions.map((pos) => {
           if (pos.pendingOnly || !pos.entry) {
-            const streamingText = panel?.streamingDrafts?.[pos.id] ?? '';
+            const streamingText = streamingDrafts[pos.id] ?? '';
+            const meta = pendingMeta[pos.id];
+            const who = meta?.handle || meta?.author || '';
             return (
               <div
                 key={`pending-${pos.id}`}
@@ -458,7 +483,7 @@ function OverlayAppInner({
                   if (el) cardRefs.current.set(pos.id, el);
                   else cardRefs.current.delete(pos.id);
                 }}
-                className="dt-card"
+                className="dt-card dt-card--high"
                 style={{ top: pos.top, left: pos.left, width: pos.width }}
               >
                 {streamingText ? (
@@ -469,6 +494,7 @@ function OverlayAppInner({
                           <span className="dt-live-dot" />
                           Streaming
                         </span>
+                        {who && <span className="dt-handle">{who}</span>}
                       </div>
                       <span className="dt-count">{streamingText.length}c</span>
                     </div>
@@ -486,7 +512,9 @@ function OverlayAppInner({
                     </div>
                   </>
                 ) : (
-                  <div className="dt-shimmer">Drafting accurate reply...</div>
+                  <div className="dt-shimmer">
+                    {who ? `Drafting reply for ${who}...` : 'Drafting accurate reply...'}
+                  </div>
                 )}
               </div>
             );
@@ -846,7 +874,9 @@ function OverlayAppInner({
           />
           <strong className="dt-hud-title">
             {panel?.scanning || pendingIds.length > 0
-              ? `Drafting (${pendingIds.length || queue.length})`
+              ? activeLabel
+                ? `Drafting ${activeLabel} (${pendingIds.length || 1})`
+                : `Drafting (${pendingIds.length || queue.length})`
               : panel?.lastError
                 ? 'Error (see ⚙)'
                 : `${positions.length}/${queue.length} visible`}

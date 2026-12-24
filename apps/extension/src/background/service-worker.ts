@@ -35,7 +35,9 @@ interface TabContextState {
   routeKey: string;
   queue: QueuedDraft[];
   pendingIds: Set<string>;
+  pendingMeta: Map<string, { author: string; handle?: string }>;
   streamingDrafts: Map<string, string>;
+  processedIds: Set<string>;
   scanning: boolean;
   lastError: string | null;
   epoch: number;
@@ -68,7 +70,9 @@ function getOrCreateTabState(tabId: number): TabContextState {
       routeKey: '',
       queue: [],
       pendingIds: new Set<string>(),
+      pendingMeta: new Map<string, { author: string; handle?: string }>(),
       streamingDrafts: new Map<string, string>(),
+      processedIds: new Set<string>(),
       scanning: false,
       lastError: null,
       epoch: 0,
@@ -84,6 +88,7 @@ function toPanelState(tabState?: TabContextState): PanelState {
   return {
     queue: tabState?.queue ?? [],
     pendingIds: tabState ? [...tabState.pendingIds] : [],
+    pendingMeta: tabState ? Object.fromEntries(tabState.pendingMeta) : {},
     streamingDrafts: tabState ? Object.fromEntries(tabState.streamingDrafts) : {},
     settings,
     autopilot,
@@ -378,7 +383,10 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
 
         state.scanning = true;
         state.lastError = null;
-        for (const e of capped) state.pendingIds.add(e.item.id);
+        for (const e of capped) {
+          state.pendingIds.add(e.item.id);
+          state.pendingMeta.set(e.item.id, { author: e.item.author, handle: e.item.authorHandle });
+        }
         broadcastTabState(tabId);
 
         let generatedTotal = 0;
@@ -408,7 +416,9 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
                 });
                 state.streamingDrafts.delete(entry.item.id);
                 state.pendingIds.delete(entry.item.id);
+                state.pendingMeta.delete(entry.item.id);
                 if (entry.epoch !== state.epoch) continue;
+                state.processedIds.add(`${entry.item.platform}:${entry.item.id}`);
                 if (!draft || !draft.draftText.trim()) continue;
 
                 generatedTotal++;
@@ -429,6 +439,7 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
               } catch (err) {
                 state.streamingDrafts.delete(entry.item.id);
                 state.pendingIds.delete(entry.item.id);
+                state.pendingMeta.delete(entry.item.id);
                 const msg = err instanceof Error ? err.message : 'Tweet draft failed';
                 errors.push(msg);
                 if (generatedTotal === 0) {
@@ -448,7 +459,10 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
             state.lastError = errors[0];
           }
         } finally {
-          for (const e of capped) state.pendingIds.delete(e.item.id);
+          for (const e of capped) {
+            state.pendingIds.delete(e.item.id);
+            state.pendingMeta.delete(e.item.id);
+          }
           state.scanning = false;
           broadcastTabState(tabId);
         }
@@ -591,6 +605,9 @@ chrome.runtime.onMessage.addListener(
           state.epoch += 1;
           state.queue = [];
           state.pendingIds.clear();
+          state.pendingMeta.clear();
+          state.streamingDrafts.clear();
+          state.processedIds.clear();
           state.dedup.clear();
           state.scanning = false;
           state.lastError = null;
@@ -612,13 +629,29 @@ chrome.runtime.onMessage.addListener(
           state.epoch += 1;
           state.queue = [];
           state.pendingIds.clear();
+          state.pendingMeta.clear();
+          state.streamingDrafts.clear();
+          state.processedIds.clear();
           state.dedup.clear();
         } else if (msg.routeKey && !state.routeKey) {
           state.routeKey = msg.routeKey;
         }
 
-        const fresh = msg.force ? msg.items : state.dedup.filterNew(msg.items);
+        const deduped = msg.force ? msg.items : state.dedup.filterNew(msg.items);
         if (msg.force) state.dedup.filterNew(msg.items);
+        const fresh = deduped.filter((item) => {
+          if (item.isDM) return true;
+          const key = `${item.platform}:${item.id}`;
+          return (
+            !state.processedIds.has(key) &&
+            !state.pendingIds.has(item.id) &&
+            !state.queue.some((q) => q.item.id === item.id)
+          );
+        });
+        if (fresh.length === 0) {
+          sendResponse({ ok: true });
+          return;
+        }
         for (const item of fresh) tabByItem.set(item.id, tabId);
         batcher.push(fresh.map((item) => ({ item, tabId, epoch: state.epoch })));
         if (msg.force) batcher.flush();
@@ -756,6 +789,7 @@ chrome.runtime.onMessage.addListener(
         const state = senderTabId !== undefined ? getOrCreateTabState(senderTabId) : undefined;
         const target = state?.queue.find((q) => q.item.id === msg.itemId);
         if (state) {
+          if (target) state.processedIds.add(`${target.item.platform}:${target.item.id}`);
           state.queue = state.queue.filter((q) => q.item.id !== msg.itemId);
           broadcastTabState(senderTabId!);
         }
@@ -802,6 +836,7 @@ chrome.runtime.onMessage.addListener(
 
         if (res?.ok) {
           if (submit && state) {
+            if (entry) state.processedIds.add(`${entry.item.platform}:${entry.item.id}`);
             state.queue = state.queue.filter((q) => q.item.id !== msg.itemId);
           }
           if (entry) {
