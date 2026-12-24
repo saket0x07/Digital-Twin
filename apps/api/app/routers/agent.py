@@ -20,8 +20,9 @@ from app.models import (
     SingleProcessResponse,
     VoiceFingerprint,
 )
+from app.services.ingest import extract_resume_profile_details
 from app.services.llm_router import LLMRouter, VALID_LLM_PROVIDERS
-from app.services.orchestrator import draft_batch, process_single_item, triage_items
+from app.services.orchestrator import _is_echo_of_post, draft_batch, process_single_item, triage_items
 from app.services.search import SearchService
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
@@ -270,6 +271,56 @@ def _should_skip_non_tech_or_ad(item: NormalizedSocialItem) -> str | None:
     return None
 
 
+def _load_user_identity(db: Client, user_id: str) -> dict[str, str]:
+    """Load verified user identity from profiles, falling back to stored resume text if blank."""
+    try:
+        res = (
+            db.table("profiles")
+            .select("full_name,headline,company,location,bio,networking_goals,github_url,portfolio_url")
+            .eq("id", user_id)
+            .limit(1)
+            .execute()
+        )
+        row = res.data[0] if res.data else {}
+    except Exception:
+        row = {}
+
+    identity = {
+        "full_name": (row.get("full_name") or "").strip(),
+        "headline": (row.get("headline") or "").strip(),
+        "company": (row.get("company") or "").strip(),
+        "location": (row.get("location") or "").strip(),
+        "bio": (row.get("bio") or "").strip(),
+        "networking_goals": (row.get("networking_goals") or "").strip(),
+        "github_url": (row.get("github_url") or "").strip(),
+        "portfolio_url": (row.get("portfolio_url") or "").strip(),
+    }
+
+    if not identity["full_name"]:
+        try:
+            src = (
+                db.table("knowledge_sources")
+                .select("raw_markdown,source_type")
+                .eq("user_id", user_id)
+                .in_("source_type", ["resume_pdf", "resume_docx"])
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+            if src.data and src.data[0].get("raw_markdown"):
+                extracted = extract_resume_profile_details(src.data[0]["raw_markdown"])
+                identity["full_name"] = identity["full_name"] or (extracted.get("fullName") or "")
+                identity["headline"] = identity["headline"] or (extracted.get("headline") or "")
+                identity["location"] = identity["location"] or (extracted.get("location") or "")
+                identity["bio"] = identity["bio"] or (extracted.get("bio") or "")
+                identity["github_url"] = identity["github_url"] or (extracted.get("githubUrl") or "")
+                identity["portfolio_url"] = identity["portfolio_url"] or (extracted.get("portfolioUrl") or "")
+        except Exception:
+            pass
+
+    return identity
+
+
 @router.post("/process-one-stream")
 async def process_one_stream(
     body: SingleProcessRequest,
@@ -297,7 +348,8 @@ async def process_one_stream(
         )
 
     enforce_rate_limit(user_id, settings.rate_limit_per_min)
-    goals, _voice = await asyncio.to_thread(_load_user_context, db, user_id)
+    identity = await asyncio.to_thread(_load_user_identity, db, user_id)
+    goals = identity["networking_goals"]
     llm = LLMRouter(
         settings,
         api_key_override=x_openrouter_key,
@@ -306,21 +358,60 @@ async def process_one_stream(
     embs = await llm.embed([item.text[:400]])
     chunks = await asyncio.to_thread(_fetch_chunks, db, user_id, embs[0])
     short_kb = chunks[0][:220] if chunks else ""
+    identity_parts: list[str] = []
+    if identity["full_name"]:
+        identity_parts.append(f"Name: {identity['full_name']}")
+    if identity["headline"]:
+        identity_parts.append(f"Role: {identity['headline']}")
+    if identity["company"]:
+        identity_parts.append(f"Company: {identity['company']}")
+    if identity["location"]:
+        identity_parts.append(f"Location: {identity['location']}")
+    if identity["bio"]:
+        identity_parts.append(f"Bio: {identity['bio'][:180]}")
+    if identity["github_url"]:
+        identity_parts.append(f"GitHub: {identity['github_url']}")
+    if identity["portfolio_url"]:
+        identity_parts.append(f"Portfolio: {identity['portfolio_url']}")
+    identity_line = " | ".join(identity_parts) or "Use only verified background below; do not mention any name."
+
     limit_note = (
-        "under 180 chars, punchy, no quotes"
+        "1 short, natural, direct comment (under 140 chars)"
         if item.platform == "x" and not item.isDM
-        else "2-3 concise professional sentences"
+        else "2 concise first-person sentences"
     )
     system_prompt = (
-        f"Write ONLY the reply text from an engineer ({goals[:80] or 'AI & backend'}) TO {item.author} in {limit_note}. "
-        "Do not echo or repeat the tweet. No JSON, no labels, no surrounding quotes."
+        f"You are replying in the comments on behalf of the user TO {item.author}. "
+        f"Write {limit_note} that directly matches the post's intent — short, casual, zero fluff, zero emojis unless natural. "
+        "NEVER summarize, paraphrase, list, or repeat the tweet.\n"
+        "Match the user's real reply style:\n"
+        "- Hiring (no link): 'where\\'s the application link??' or 'Interested, where to apply?'\n"
+        "- Hiring (asks what you built): share 1 real project from Verified background + 'Would love to build and learn from you!'\n"
+        "- Hiring (vague role): 'What\\'s the job role?' or 'wanted to know more about the opportunity'\n"
+        "- Connect / collab: 'Let\\'s connect!' or 'Let\\'s talk!!'\n"
+        "- Satire / joke / tech take: 1 sharp casual reaction or specific question.\n"
+        f"Real user info (NEVER invent fake names/companies/cities): {identity_line}. "
+        "Output ONLY the reply text. No quotes, no labels."
     )
     user_prompt = (
-        f"Author: {item.author}\n"
-        f"Post: {item.text[:360]}\n"
-        f"My background: {short_kb}"
+        f"Write a comment replying TO {item.author}'s post below (do NOT summarize it):\n"
+        f"\"{item.text[:340]}\"\n"
+        f"User context: {short_kb[:160]}"
     )
-    max_tokens = 140 if item.platform == "x" and not item.isDM else 220
+    max_tokens = 95 if item.platform == "x" and not item.isDM else 180
+
+    def _looks_like_echo(candidate: str, post_text: str) -> bool:
+        if _is_echo_of_post(candidate, post_text):
+            return True
+        c_words = set(re.findall(r"[a-z0-9]+", candidate.lower()))
+        p_words = set(re.findall(r"[a-z0-9]+", post_text.lower()))
+        if len(c_words) >= 6 and len(p_words) >= 6:
+            if len(c_words & p_words) / len(c_words) >= 0.55:
+                return True
+        first_post = post_text.strip().lower()[:18]
+        if first_post and candidate.strip().lower().startswith(first_post):
+            return True
+        return False
 
     async def event_gen():
         yield _sse_event("start", {"itemId": item.id, "provider": llm.active_provider})
@@ -351,6 +442,22 @@ async def process_one_stream(
         if not final_text:
             yield _sse_event("error", {"detail": "Model returned an empty reply"})
             return
+
+        # Anti-echo guard: if Qwen summarized/copied the tweet, force one crisp reaction rewrite
+        if _looks_like_echo(final_text, item.text):
+            try:
+                rewrite_parts: list[str] = []
+                async for d in llm.stream_text(
+                    "Reply with ONE casual first-person comment (under 140 chars) reacting with a thought, joke, or question. Do NOT repeat or list details from the post.",
+                    f"Post by {item.author}: \"{item.text[:260]}\"\nComment:",
+                    max_tokens=70,
+                ):
+                    rewrite_parts.append(d)
+                candidate = "".join(rewrite_parts).strip().strip('"\'')
+                if candidate and not _looks_like_echo(candidate, item.text):
+                    final_text = candidate
+            except Exception:
+                pass
 
         score = 8 if item.isDM else max(body.minScore, 7)
         draft = DraftResult(
