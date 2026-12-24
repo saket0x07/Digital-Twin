@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -224,6 +225,51 @@ def _sse_event(event: str, payload: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
+_AD_OR_SPAM_RE = re.compile(
+    r"(\bad\s+from\s+\S+|\bpromoted\s+by\b|\bsponsored\b|twclid=|\bgiveaway\b|"
+    r"\brt\s+to\s+win\b|\bretweet\s+to\s+win\b|\bdrop\s+your\s+wallet\b|"
+    r"\bairdrop\b|\bmemecoin\b|\buse\s+code\b|\bdiscount\s+code\b|\bclaim\s+now\b|"
+    r"\bmerry\s+christmas\b|\bhappy\s+new\s+year\b|\bavailable\s+now\s*!|\bin\s+cinemas\b|"
+    r"\bcold\s+call\b|\bindian\s+callers\b|\bmeme\b|\bshitpost\b|\bcricket\b|\bipl\b|"
+    r"\bbig\s*boss\b|\bkoffee\s+with\s+karan\b|\bbox\s+office\b|"
+    r"[A-Z0-9]{4,5}-[A-Z0-9]{4,5}-[A-Z0-9]{4,5})",
+    flags=re.IGNORECASE,
+)
+
+_TECH_BUILDER_RE = re.compile(
+    r"\b(ai|ml|llm|llms|rag|agent|agents|agentic|gpt|claude|gemini|qwen|llama|mistral|"
+    r"openai|anthropic|deepseek|python|typescript|javascript|ts|js|rust|golang|java|"
+    r"react|nextjs|next\.js|node|nodejs|fastapi|django|flask|api|apis|sdk|cli|mcp|"
+    r"sql|postgres|postgresql|pgvector|supabase|sqlite|redis|mongodb|docker|kubernetes|"
+    r"k8s|linux|aws|gcp|azure|vercel|cloudflare|github|gitlab|git|open[\s-]?source|"
+    r"repo|repos|code|coding|coder|build|builder|builders|building|ship|shipped|shipping|"
+    r"launch|launched|launching|saas|startup|startups|founder|founders|indie|hacker|"
+    r"dev|devs|developer|developers|engineer|engineers|engineering|backend|frontend|"
+    r"fullstack|full[\s-]?stack|infra|infrastructure|devops|sre|database|databases|"
+    r"vector|vectors|embedding|embeddings|inference|quantiz\w*|gpu|gpus|onnx|pytorch|"
+    r"benchmark|benchmarks|latency|p95|eval|evals|pipeline|pipelines|deploy|deployment|"
+    r"architecture|system\s+design|fine[\s-]?tun\w*|model|models|weights|dataset|"
+    r"langgraph|langchain|wasm|bug|bugs|debug|debugging|refactor|commit|mvp|arr|mrr|"
+    r"prototype|software|framework|library|stack|workflow|automation|extension|chrome|"
+    r"browser|tech|technology|technical|product|hackathon|hackathons|intern|interns|"
+    r"internship|computer\s+science|robotics|hardware|projects|open[\s-]?source|"
+    r"hiring\s+.*(engineer|intern|dev|tech|builder|analyst|scientist|ml|ai))\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _should_skip_non_tech_or_ad(item: NormalizedSocialItem) -> str | None:
+    """Fast deterministic gate: skip ads, giveaways, memes, and non-tech feed noise."""
+    if item.isDM:
+        return None
+    combined = f"{item.author} {item.authorHandle or ''} {item.text} {' '.join(item.threadContext or [])}"
+    if _AD_OR_SPAM_RE.search(combined):
+        return "ad_or_unwanted"
+    if not _TECH_BUILDER_RE.search(combined):
+        return "non_tech"
+    return None
+
+
 @router.post("/process-one-stream")
 async def process_one_stream(
     body: SingleProcessRequest,
@@ -238,6 +284,18 @@ async def process_one_stream(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid x-llm-provider '{x_llm_provider}'. Use local, auto, or openrouter.",
         )
+    item = body.item
+    skip_reason = _should_skip_non_tech_or_ad(item)
+    if skip_reason is not None:
+        async def skip_gen():
+            yield _sse_event("skip", {"itemId": item.id, "reason": skip_reason})
+
+        return StreamingResponse(
+            skip_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     enforce_rate_limit(user_id, settings.rate_limit_per_min)
     goals, _voice = await asyncio.to_thread(_load_user_context, db, user_id)
     llm = LLMRouter(
@@ -245,7 +303,6 @@ async def process_one_stream(
         api_key_override=x_openrouter_key,
         provider_override=x_llm_provider,
     )
-    item = body.item
     embs = await llm.embed([item.text[:400]])
     chunks = await asyncio.to_thread(_fetch_chunks, db, user_id, embs[0])
     short_kb = chunks[0][:220] if chunks else ""

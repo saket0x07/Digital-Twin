@@ -220,3 +220,27 @@ def test_agent_rejects_invalid_provider_and_maps_offline_local_to_503():
             assert "start-local-llm.sh" in down.json()["detail"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_should_skip_non_tech_or_ad_filter():
+    from app.routers.agent import _should_skip_non_tech_or_ad
+
+    def make_item(text: str, is_dm: bool = False) -> NormalizedSocialItem:
+        return NormalizedSocialItem(
+            id="t1",
+            platform="x",
+            url="https://x.com/u/status/1",
+            author="Tester",
+            text=text,
+            isDM=is_dm,
+            capturedAt="2026-12-24T10:00:00Z",
+        )
+
+    assert _should_skip_non_tech_or_ad(make_item("Ad from entryleveljobs.co — apply today")) == "ad_or_unwanted"
+    assert _should_skip_non_tech_or_ad(make_item("MERRY CHRISTMAS! FDJN5-VWGNL-AJQYD")) == "ad_or_unwanted"
+    assert _should_skip_non_tech_or_ad(make_item("HIRING INDIAN CALLERS cold call deals")) == "ad_or_unwanted"
+    assert _should_skip_non_tech_or_ad(make_item("What a crazy cricket match last night!")) == "ad_or_unwanted"
+    assert _should_skip_non_tech_or_ad(make_item("Just had the best iced coffee in Mumbai")) == "non_tech"
+    assert _should_skip_non_tech_or_ad(make_item("Just had coffee", is_dm=True)) is None
+    assert _should_skip_non_tech_or_ad(make_item("Shipped our FastAPI + pgvector RAG pipeline with 40% lower latency")) is None
+    assert _should_skip_non_tech_or_ad(make_item("Building an open-source LLM agent eval harness in TypeScript")) is None
