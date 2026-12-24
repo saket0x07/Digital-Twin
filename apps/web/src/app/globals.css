@@ -1896,6 +1896,610 @@ td {
   }
 }
 
+/* Live Auto-Scrolling X Feed Demo (Hero Right Rail) */
+@keyframes lpFeedSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.lp-live-demo {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lp-demo-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: #a8aeb9;
+}
+
+.lp-demo-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #e5e7eb;
+}
+
+.lp-demo-stats {
+  color: #9ea4b0;
+}
+
+.lp-demo-viewport {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.lp-demo-card-enter {
+  animation: lpFeedSlideIn 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lp-demo-tweet-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: #f5f5f5;
+}
+
+.lp-demo-handle {
+  font-weight: 400;
+  font-size: 12px;
+  color: #9ea4b0;
+}
+
+.lp-demo-meta {
+  font-size: 11px;
+  color: #9ea4b0;
+  white-space: nowrap;
+}
+
+.lp-demo-tweet-text {
+  color: #d4d8e0;
+  font-size: 13.5px;
+}
+
+.lp-demo-overlay-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.lp-demo-overlay-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lp-demo-signal {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #090a0d;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.lp-demo-reply-text {
+  min-height: 60px;
+  color: #f5f5f5;
+  margin-bottom: 12px;
+}
+
+.lp-demo-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.lp-demo-send-ready {
+  background: #ffffff !important;
+  color: #090a0d !important;
+  border-color: #ffffff !important;
+  font-weight: 600;
+}
+
+.lp-demo-skip-bar {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.lp-demo-skip-note {
+  font-size: 11px;
+  color: #9ea4b0;
+}
+
+.lp-demo-next {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(11, 12, 16, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  opacity: 0.5;
+  filter: blur(0.4px);
+}
+
+.lp-demo-next-text {
+  font-size: 12.5px;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.page-shell--glass[data-theme="light"] .lp-demo-title,
+.page-shell--glass[data-theme="light"] .lp-demo-tweet-head {
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .lp-demo-tweet-text,
+.page-shell--glass[data-theme="light"] .lp-demo-reply-text {
+  color: #1f232b;
+}
+
+.page-shell--glass[data-theme="light"] .lp-demo-signal,
+.page-shell--glass[data-theme="light"] .lp-demo-send-ready {
+  background: #111318 !important;
+  color: #ffffff !important;
+  border-color: #111318 !important;
+}
+
+.page-shell--glass[data-theme="light"] .lp-demo-skip-bar,
+.page-shell--glass[data-theme="light"] .lp-demo-next {
+  background: rgba(255, 255, 255, 0.55);
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+/* Authentic Side-by-Side X UI + Docked Extension Overlay Demo */
+.xsim {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 9, 12, 0.82);
+  overflow: hidden;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55);
+}
+
+.xsim-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 14px;
+  height: 38px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.xsim-tabs {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 100%;
+}
+
+.xsim-logo {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.xsim-tab {
+  font-size: 11px;
+  color: #8b919d;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  border-bottom: 2px solid transparent;
+}
+
+.xsim-tab--active {
+  color: #ffffff;
+  font-weight: 600;
+  border-bottom-color: #ffffff;
+}
+
+.xsim-counter {
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: #9ea4b0;
+}
+
+.xsim-stage {
+  display: grid;
+  grid-template-columns: 1.12fr 0.88fr;
+  gap: 10px;
+  padding: 12px;
+  align-items: start;
+}
+
+@media (max-width: 560px) {
+  .xsim-stage {
+    grid-template-columns: 1fr;
+  }
+  .xsim-ext-arrow {
+    display: none;
+  }
+}
+
+.xsim-feed-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.xsim-tweet {
+  display: flex;
+  gap: 9px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(15, 16, 20, 0.9);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.xsim-tweet--active {
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.xsim-tweet--peek {
+  opacity: 0.42;
+}
+
+.xsim-avatar {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2d313a 0%, #16181e 100%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #f5f5f5;
+}
+
+.xsim-avatar--dim {
+  opacity: 0.6;
+}
+
+.xsim-tweet-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.xsim-author-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+
+.xsim-name {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.xsim-verified {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #090a0d;
+  font-size: 8px;
+  font-weight: 800;
+}
+
+.xsim-handle {
+  color: #8b919d;
+  font-size: 10.5px;
+}
+
+.xsim-text {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: #e5e7eb;
+}
+
+.xsim-text--clamp {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #a6aab4;
+}
+
+.xsim-actions {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #7c828f;
+}
+
+.xsim-liked {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.xsim-ext-col {
+  position: relative;
+  min-width: 0;
+}
+
+.xsim-ext-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 2px;
+  background: #141519;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-left: 2px solid #ffffff;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.xsim-ext-card--skip {
+  border-left-color: rgba(255, 255, 255, 0.25);
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.xsim-ext-card--sent {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.xsim-ext-arrow {
+  position: absolute;
+  left: -5px;
+  top: 16px;
+  width: 8px;
+  height: 8px;
+  background: #141519;
+  border-left: 1px solid #ffffff;
+  border-bottom: 1px solid #ffffff;
+  transform: rotate(45deg);
+}
+
+.xsim-ext-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.xsim-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  background: #ffffff;
+  color: #090a0d;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.xsim-ext-badge--dim {
+  background: rgba(255, 255, 255, 0.12);
+  color: #d4d8e0;
+  width: fit-content;
+}
+
+.xsim-ext-handle {
+  font-family: var(--font-serif);
+  font-size: 10.5px;
+  color: #c7ccd6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xsim-ext-body {
+  min-height: 78px;
+  font-size: 11px;
+  line-height: 1.42;
+  color: #f5f5f5;
+}
+
+.xsim-ext-skip-note {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: #9ea4b0;
+}
+
+.xsim-ext-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.xsim-ext-foot-note {
+  font-size: 9.5px;
+  color: #8b919d;
+}
+
+.xsim-send-btn {
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #c7ccd6;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.xsim-send-btn--active {
+  background: #ffffff;
+  color: #090a0d;
+  border-color: #ffffff;
+}
+
+.xsim-hud {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 16, 20, 0.96);
+  font-size: 10px;
+  color: #e5e7eb;
+}
+
+.xsim-hud-grip {
+  color: #6b7280;
+  font-size: 11px;
+}
+
+.xsim-hud-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #9ea4b0;
+}
+
+.xsim-hud-dot--live {
+  background: #ffffff;
+  animation: lpPulseDot 1.4s ease-in-out infinite;
+}
+
+.xsim-hud-label {
+  flex: 1;
+  font-family: var(--font-serif);
+  font-size: 11px;
+  color: #f5f5f5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xsim-hud-btn {
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 9px;
+  letter-spacing: 0.6px;
+  color: #d4d8e0;
+}
+
+.xsim-hud-btn--primary {
+  background: #ffffff;
+  color: #090a0d;
+  border-color: #ffffff;
+  font-weight: 700;
+}
+
+/* Light theme support for mini X UI */
+.page-shell--glass[data-theme="light"] .xsim {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(0, 0, 0, 0.14);
+  box-shadow: 0 20px 44px rgba(17, 19, 24, 0.1);
+}
+
+.page-shell--glass[data-theme="light"] .xsim-topbar,
+.page-shell--glass[data-theme="light"] .xsim-hud {
+  background: rgba(244, 245, 248, 0.92);
+  border-color: rgba(0, 0, 0, 0.1);
+}
+
+.page-shell--glass[data-theme="light"] .xsim-logo,
+.page-shell--glass[data-theme="light"] .xsim-tab--active,
+.page-shell--glass[data-theme="light"] .xsim-name,
+.page-shell--glass[data-theme="light"] .xsim-hud-label,
+.page-shell--glass[data-theme="light"] .xsim-liked {
+  color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .xsim-tab--active {
+  border-bottom-color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .xsim-tweet {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.1);
+}
+
+.page-shell--glass[data-theme="light"] .xsim-tweet--active {
+  border-color: #111318;
+  box-shadow: 0 0 0 1px rgba(17, 19, 24, 0.14);
+}
+
+.page-shell--glass[data-theme="light"] .xsim-text,
+.page-shell--glass[data-theme="light"] .xsim-ext-body {
+  color: #1f232b;
+}
+
+.page-shell--glass[data-theme="light"] .xsim-ext-card {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.22);
+  border-left-color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .xsim-ext-arrow {
+  background: #ffffff;
+  border-left-color: #111318;
+  border-bottom-color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .xsim-ext-badge,
+.page-shell--glass[data-theme="light"] .xsim-send-btn--active,
+.page-shell--glass[data-theme="light"] .xsim-hud-btn--primary,
+.page-shell--glass[data-theme="light"] .xsim-verified {
+  background: #111318;
+  color: #ffffff;
+  border-color: #111318;
+}
+
+.page-shell--glass[data-theme="light"] .xsim-avatar {
+  background: #e5e7eb;
+  color: #111318;
+  border-color: rgba(0, 0, 0, 0.15);
+}
+
 /* ==========================================================================
    Theme Switch Button & Light Frosted Glassmorphism Theme
    ========================================================================== */

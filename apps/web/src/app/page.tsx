@@ -3,6 +3,7 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
+import { LiveFeedDemo } from '@/components/LiveFeedDemo';
 
 export default function HomePage() {
   const { status } = useAuth();
@@ -134,48 +135,8 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                {/* Live Before -> Right-of-Tweet Frosted Mockup */}
-                <div className="lp-mock-feed lp-anim-enter lp-delay-3" aria-label="Live overlay reply preview">
-                  <div className="lp-mock-tweet">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                      <strong style={{ color: '#f5f5f5', fontSize: 13 }}>@infra_founder · X Thread</strong>
-                      <span style={{ fontSize: 11, color: '#9e9e9e' }}>1.8k views · 14m ago</span>
-                    </div>
-                    <p className="lp-body" style={{ color: '#d4d8e0' }}>
-                      &ldquo;Our pgvector semantic search p95 spiked 3x once users passed 100k chunks. Anyone running HNSW locally without blowing RAM?&rdquo;
-                    </p>
-                  </div>
-
-                  <div className="lp-mock-overlay">
-                    <div className="lp-scan-track" aria-hidden="true">
-                      <div className="lp-scan-bar" />
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="lp-pill-tag" style={{ background: '#ffffff', color: '#090a0d', borderColor: '#ffffff', fontWeight: 700 }}>
-                          9/10 Signal
-                        </span>
-                        <span style={{ fontFamily: 'var(--font-serif)', fontSize: 15, color: '#ffffff' }}>
-                          Digital Twin Draft
-                        </span>
-                      </div>
-                      <span style={{ fontSize: 11, color: '#c7ccd6' }}>Grounded in CV + GitHub</span>
-                    </div>
-                    <p className="lp-body" style={{ color: '#f5f5f5', marginBottom: 14 }}>
-                      &ldquo;Hit the exact same wall with 768-dim BGE vectors—pre-filtering by user_id before HNSW scan and batching ONNX inference cut our p95 by ~60%. Happy to share our migration index config.&rdquo;
-                      <span className="lp-cursor" aria-hidden="true" />
-                    </p>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 11, color: '#a8aeb9' }}>189 / 200 chars · Zero AI clichés</span>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <span className="lp-chip">↻ Regenerate</span>
-                        <span className="lp-chip" style={{ background: '#ffffff', color: '#090a0d', fontWeight: 600 }}>
-                          Post ↵
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                {/* Live Auto-Scrolling X Feed & Streaming Reply Demo */}
+                <LiveFeedDemo />
               </div>
             </div>
           </div>
