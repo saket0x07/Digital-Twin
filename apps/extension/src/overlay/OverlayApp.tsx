@@ -450,6 +450,7 @@ function OverlayAppInner({
       {overlayEnabled &&
         positions.map((pos) => {
           if (pos.pendingOnly || !pos.entry) {
+            const streamingText = panel?.streamingDrafts?.[pos.id] ?? '';
             return (
               <div
                 key={`pending-${pos.id}`}
@@ -460,7 +461,33 @@ function OverlayAppInner({
                 className="dt-card"
                 style={{ top: pos.top, left: pos.left, width: pos.width }}
               >
-                <div className="dt-shimmer">Drafting accurate reply...</div>
+                {streamingText ? (
+                  <>
+                    <div className="dt-card-head">
+                      <div className="dt-author-wrap">
+                        <span className="dt-live-badge">
+                          <span className="dt-live-dot" />
+                          Streaming
+                        </span>
+                      </div>
+                      <span className="dt-count">{streamingText.length}c</span>
+                    </div>
+                    <div className="dt-stream-box">
+                      {streamingText}
+                      <span className="dt-cursor" aria-hidden="true" />
+                    </div>
+                    <div className="dt-foot">
+                      <span className="dt-count">Generating live…</span>
+                      <div className="dt-btns">
+                        <button className="dt-btn dt-btn-primary" disabled>
+                          Send
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="dt-shimmer">Drafting accurate reply...</div>
+                )}
               </div>
             );
           }

@@ -16,6 +16,7 @@ export interface ExtensionUiPrefs {
 export interface PanelState {
   queue: QueuedDraft[];
   pendingIds?: string[];
+  streamingDrafts?: Record<string, string>;
   settings: ExtensionSettings;
   autopilot: AutopilotConfig;
   budget: DailyBudgetState;

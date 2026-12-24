@@ -10,6 +10,7 @@ import {
   parseTokenInput,
   processOneWithFallback,
   refreshAuthSession,
+  streamOneWithFallback,
   type ExtensionSettings,
   type LLMRuntimeStatus,
 } from './api-client.ts';
@@ -34,6 +35,7 @@ interface TabContextState {
   routeKey: string;
   queue: QueuedDraft[];
   pendingIds: Set<string>;
+  streamingDrafts: Map<string, string>;
   scanning: boolean;
   lastError: string | null;
   epoch: number;
@@ -66,6 +68,7 @@ function getOrCreateTabState(tabId: number): TabContextState {
       routeKey: '',
       queue: [],
       pendingIds: new Set<string>(),
+      streamingDrafts: new Map<string, string>(),
       scanning: false,
       lastError: null,
       epoch: 0,
@@ -81,6 +84,7 @@ function toPanelState(tabState?: TabContextState): PanelState {
   return {
     queue: tabState?.queue ?? [],
     pendingIds: tabState ? [...tabState.pendingIds] : [],
+    streamingDrafts: tabState ? Object.fromEntries(tabState.streamingDrafts) : {},
     settings,
     autopilot,
     budget,
@@ -336,12 +340,17 @@ function scheduleAutopilot(entry: QueuedDraft): void {
 async function generateDraftForItem(
   item: NormalizedSocialItem,
   options?: { bypassCache?: boolean; toneHint?: string },
+  onDelta?: (delta: string) => void,
 ): Promise<DraftResult | null> {
+  const run = () =>
+    onDelta
+      ? streamOneWithFallback(item, settings, onDelta, options)
+      : processOneWithFallback(item, settings, options);
   try {
-    return await processOneWithFallback(item, settings, options);
+    return await run();
   } catch (err) {
     if (err instanceof ApiAuthError && (await ensureFreshSession())) {
-      return await processOneWithFallback(item, settings, options);
+      return await run();
     }
     throw err;
   }
@@ -385,7 +394,19 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
                 continue;
               }
               try {
-                const draft = await generateDraftForItem(entry.item);
+                let acc = '';
+                let lastBroadcast = 0;
+                const draft = await generateDraftForItem(entry.item, undefined, (delta) => {
+                  if (entry.epoch !== state.epoch) return;
+                  acc += delta;
+                  state.streamingDrafts.set(entry.item.id, acc);
+                  const now = Date.now();
+                  if (acc.length === delta.length || now - lastBroadcast >= 60) {
+                    lastBroadcast = now;
+                    broadcastTabState(tabId);
+                  }
+                });
+                state.streamingDrafts.delete(entry.item.id);
                 state.pendingIds.delete(entry.item.id);
                 if (entry.epoch !== state.epoch) continue;
                 if (!draft || !draft.draftText.trim()) continue;
@@ -406,6 +427,7 @@ const batcher = new BatchAccumulator<{ item: NormalizedSocialItem; tabId: number
                 state.lastError = null;
                 broadcastTabState(tabId);
               } catch (err) {
+                state.streamingDrafts.delete(entry.item.id);
                 state.pendingIds.delete(entry.item.id);
                 const msg = err instanceof Error ? err.message : 'Tweet draft failed';
                 errors.push(msg);

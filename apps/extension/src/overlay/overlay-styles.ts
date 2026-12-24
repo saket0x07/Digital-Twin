@@ -501,4 +501,56 @@ export const OVERLAY_STYLES = `
 .dt-link:hover {
   color: rgb(148, 148, 148);
 }
+
+@keyframes dt-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes dt-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.dt-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.78px;
+  text-transform: uppercase;
+  color: var(--dt-text);
+  border: 1px solid var(--dt-border-strong);
+  padding: 2px 6px;
+}
+
+.dt-live-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--dt-text);
+  animation: dt-pulse 1.1s ease-in-out infinite;
+}
+
+.dt-stream-box {
+  min-height: 60px;
+  padding: 8px 10px;
+  border: 1px solid var(--dt-border);
+  background: var(--dt-bg);
+  color: var(--dt-text);
+  font-family: var(--dt-sans);
+  font-size: 13px;
+  line-height: 1.42;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dt-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 13px;
+  background: var(--dt-text);
+  margin-left: 2px;
+  vertical-align: -2px;
+  animation: dt-blink 0.9s steps(1) infinite;
+}
 `;

@@ -136,6 +136,88 @@ export async function processOneWithFallback(
   return data.draft ?? null;
 }
 
+export async function streamOneWithFallback(
+  item: NormalizedSocialItem,
+  settings: ExtensionSettings,
+  onDelta: (delta: string) => void,
+  options?: { bypassCache?: boolean; toneHint?: string },
+): Promise<DraftResult | null> {
+  if (!settings.apiBaseUrl || !settings.authToken) {
+    const draft = scoreAndDraftMock([item], settings.minScore)[0] ?? null;
+    if (draft?.draftText) onDelta(draft.draftText);
+    return draft;
+  }
+  const base = settings.apiBaseUrl.replace(/\/$/, '');
+  const res = await fetch(`${base}/api/agent/process-one-stream`, {
+    method: 'POST',
+    headers: {
+      ...buildAuthHeaders(settings),
+      Accept: 'text/event-stream',
+    },
+    signal: AbortSignal.timeout((settings.llmProvider ?? 'local') === 'local' ? 90_000 : 45_000),
+    body: JSON.stringify({
+      item,
+      minScore: settings.minScore,
+      bypassCache: options?.bypassCache ?? false,
+      toneHint: options?.toneHint ?? null,
+    }),
+  });
+  if (res.status === 401) {
+    throw new ApiAuthError('API 401: Invalid or expired token');
+  }
+  if (res.status === 404) {
+    return processOneWithFallback(item, settings, options);
+  }
+  if (!res.ok || !res.body) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`API ${res.status}: ${detail.slice(0, 140) || 'process-one-stream failed'}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalDraft: DraftResult | null = null;
+  let streamError: string | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sepIdx = buffer.indexOf('\n\n');
+    while (sepIdx !== -1) {
+      const frame = buffer.slice(0, sepIdx);
+      buffer = buffer.slice(sepIdx + 2);
+      sepIdx = buffer.indexOf('\n\n');
+
+      let eventName = 'message';
+      let dataLine = '';
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+      }
+      if (!dataLine) continue;
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(dataLine) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (eventName === 'token' && typeof parsed.delta === 'string') {
+        onDelta(parsed.delta);
+      } else if (eventName === 'done') {
+        finalDraft = (parsed.draft as DraftResult | null) ?? null;
+      } else if (eventName === 'error') {
+        streamError = typeof parsed.detail === 'string' ? parsed.detail : 'Streaming failed';
+      }
+    }
+  }
+
+  if (streamError) {
+    throw new Error(streamError);
+  }
+  return finalDraft;
+}
+
 export async function processBatchWithFallback(
   items: readonly NormalizedSocialItem[],
   settings: ExtensionSettings,
