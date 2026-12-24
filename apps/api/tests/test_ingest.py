@@ -67,3 +67,26 @@ async def test_voice_fingerprint_enforces_default_banned_phrases():
     for phrase in DEFAULT_BANNED_PHRASES:
         assert phrase in fp.bannedPhrases
     assert "synergy" in fp.bannedPhrases
+
+
+def test_extract_resume_profile_details():
+    from app.services.ingest import extract_resume_profile_details
+
+    sample = """Saket Gupta
+AI & Backend Engineer
+Noida, Uttar Pradesh
+https://github.com/saket0x07 | https://saket.dev
+
+Summary
+Building local RAG pipelines, FastAPI backends, and agentic developer tools.
+
+Experience
+Software Engineer Intern
+"""
+    extracted = extract_resume_profile_details(sample)
+    assert extracted["fullName"] == "Saket Gupta"
+    assert extracted["headline"] == "AI & Backend Engineer"
+    assert extracted["location"] == "Noida, Uttar Pradesh"
+    assert extracted["githubUrl"] == "https://github.com/saket0x07"
+    assert extracted["portfolioUrl"] == "https://saket.dev"
+    assert "RAG pipelines" in (extracted["bio"] or "")

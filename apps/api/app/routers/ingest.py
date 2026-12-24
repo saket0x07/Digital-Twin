@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+from typing import Any
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from supabase import Client
 from app.auth import get_current_user_id, get_supabase_admin
@@ -8,6 +9,7 @@ from app.models import VoiceFingerprint, VoiceIngestRequest, validate_http_url
 from app.routers.agent import invalidate_profile_cache
 from app.services.ingest import (
     chunk_text,
+    extract_resume_profile_details,
     extract_resume_text,
     extract_voice_fingerprint,
     fetch_markdown_url,
@@ -27,7 +29,7 @@ async def ingest_knowledge(
     user_id: str = Depends(get_current_user_id),
     db: Client = Depends(get_supabase_admin),
     settings: Settings = Depends(get_settings),
-) -> dict[str, int]:
+) -> dict[str, Any]:
     try:
         clean_github = validate_http_url(github_url, "github_url") or ""
         clean_portfolio = validate_http_url(portfolio_url, "portfolio_url") or ""
@@ -39,6 +41,7 @@ async def ingest_knowledge(
         raise HTTPException(status_code=422, detail="networking_goals must be at most 1000 characters")
 
     sources: list[tuple[str, str | None, str]] = []
+    extracted_profile: dict[str, str | None] = {}
     if file is not None:
         raw = await file.read()
         try:
@@ -48,6 +51,7 @@ async def ingest_knowledge(
         kind = "resume_docx" if (file.filename or "").lower().endswith(".docx") else "resume_pdf"
         if text:
             sources.append((kind, None, text))
+            extracted_profile = extract_resume_profile_details(text)
 
     for kind, url in (("github", clean_github), ("portfolio", clean_portfolio)):
         if not url:
@@ -62,13 +66,31 @@ async def ingest_knowledge(
     if not sources and not clean_goals:
         raise HTTPException(status_code=400, detail="Provide a resume, URL, or networking goals")
 
+    existing_res = (
+        db.table("profiles")
+        .select("full_name,headline,location,bio,github_url,portfolio_url")
+        .eq("id", user_id)
+        .limit(1)
+        .execute()
+    )
+    existing = existing_res.data[0] if existing_res.data else {}
+
+    def _fill_if_blank(existing_val: Any, extracted_val: str | None) -> str | None:
+        if isinstance(existing_val, str) and existing_val.strip():
+            return None
+        return extracted_val
+
     await asyncio.to_thread(
         upsert_profile_fields,
         db,
         user_id,
+        full_name=_fill_if_blank(existing.get("full_name"), extracted_profile.get("fullName")),
+        headline=_fill_if_blank(existing.get("headline"), extracted_profile.get("headline")),
+        location=_fill_if_blank(existing.get("location"), extracted_profile.get("location")),
+        bio=_fill_if_blank(existing.get("bio"), extracted_profile.get("bio")),
         networking_goals=clean_goals or None,
-        github_url=clean_github or None,
-        portfolio_url=clean_portfolio or None,
+        github_url=clean_github or _fill_if_blank(existing.get("github_url"), extracted_profile.get("githubUrl")),
+        portfolio_url=clean_portfolio or _fill_if_blank(existing.get("portfolio_url"), extracted_profile.get("portfolioUrl")),
     )
 
     llm = LLMRouter(settings)
@@ -105,7 +127,11 @@ async def ingest_knowledge(
             total_chunks += len(rows)
 
     invalidate_profile_cache(user_id)
-    return {"sourcesIngested": len(sources), "chunksStored": total_chunks}
+    return {
+        "sourcesIngested": len(sources),
+        "chunksStored": total_chunks,
+        "extractedProfile": extracted_profile,
+    }
 
 
 @router.post("/voice", response_model=VoiceFingerprint)
