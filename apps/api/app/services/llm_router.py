@@ -4,7 +4,7 @@ import re
 import time
 from collections import OrderedDict
 from functools import lru_cache
-from typing import Any, Literal
+from typing import Any, AsyncIterator, Literal
 import httpx
 from fastembed import TextEmbedding
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
@@ -311,6 +311,100 @@ class LLMRouter:
                 )
 
         return await self._complete_on_openrouter(tier, system_prompt, user_content, max_tokens)
+
+    async def _stream_on_client(
+        self,
+        client: AsyncOpenAI,
+        model: str,
+        system_prompt: str,
+        user_content: str,
+        max_tokens: int,
+        timeout_sec: float,
+    ) -> AsyncIterator[str]:
+        stream = await client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            temperature=0.35,
+            max_tokens=max_tokens,
+            timeout=timeout_sec,
+            stream=True,
+        )
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta.content if chunk.choices[0].delta else None
+            if delta:
+                yield delta
+
+    async def stream_text(
+        self,
+        system_prompt: str,
+        user_content: str,
+        max_tokens: int = 160,
+    ) -> AsyncIterator[str]:
+        """Yield plain-text reply tokens live as the active provider generates them."""
+        if self.active_provider == "local":
+            assert self._local_client is not None
+            async for delta in self._stream_on_client(
+                self._local_client,
+                self.settings.local_llm_model,
+                system_prompt,
+                user_content,
+                min(max_tokens, 200),
+                self.settings.local_llm_timeout_sec,
+            ):
+                yield delta
+            return
+
+        if self.active_provider == "auto":
+            yielded_any = False
+            assert self._local_client is not None
+            try:
+                async for delta in self._stream_on_client(
+                    self._local_client,
+                    self.settings.local_llm_model,
+                    system_prompt,
+                    user_content,
+                    min(max_tokens, 200),
+                    self.settings.local_llm_timeout_sec,
+                ):
+                    yielded_any = True
+                    yield delta
+                if yielded_any:
+                    return
+            except (APIConnectionError, APITimeoutError, APIStatusError):
+                if yielded_any or (not self._has_openrouter_key and not self._injected_client):
+                    raise
+
+        assert self._openrouter_client is not None
+        last_err: Exception | None = None
+        for model in self._candidate_models("triage"):
+            yielded_any = False
+            try:
+                async for delta in self._stream_on_client(
+                    self._openrouter_client,
+                    model,
+                    system_prompt,
+                    user_content,
+                    max_tokens,
+                    9.0,
+                ):
+                    yielded_any = True
+                    yield delta
+                if yielded_any:
+                    return
+            except (APIConnectionError, APITimeoutError, RateLimitError, APIStatusError) as exc:
+                last_err = exc
+                if yielded_any:
+                    raise
+                if isinstance(exc, RateLimitError) and "free-models-per-day" in str(exc):
+                    break
+                continue
+        if last_err is not None:
+            raise last_err
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:

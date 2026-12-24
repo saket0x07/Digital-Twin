@@ -1,8 +1,10 @@
 import asyncio
+import json
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi.responses import StreamingResponse
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 from supabase import Client
 from app.auth import get_current_user_id, get_supabase_admin
@@ -216,6 +218,105 @@ async def process_one(
     if draft is not None:
         await asyncio.to_thread(_save_generated_suggestions, db, user_id, [(body.item, draft)])
     return SingleProcessResponse(draft=draft, dropped=draft is None)
+
+
+def _sse_event(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+
+@router.post("/process-one-stream")
+async def process_one_stream(
+    body: SingleProcessRequest,
+    user_id: str = Depends(get_current_user_id),
+    db: Client = Depends(get_supabase_admin),
+    settings: Settings = Depends(get_settings),
+    x_openrouter_key: str | None = Header(default=None),
+    x_llm_provider: str | None = Header(default=None),
+) -> StreamingResponse:
+    if x_llm_provider and x_llm_provider.strip().lower() not in VALID_LLM_PROVIDERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid x-llm-provider '{x_llm_provider}'. Use local, auto, or openrouter.",
+        )
+    enforce_rate_limit(user_id, settings.rate_limit_per_min)
+    goals, _voice = await asyncio.to_thread(_load_user_context, db, user_id)
+    llm = LLMRouter(
+        settings,
+        api_key_override=x_openrouter_key,
+        provider_override=x_llm_provider,
+    )
+    item = body.item
+    embs = await llm.embed([item.text[:400]])
+    chunks = await asyncio.to_thread(_fetch_chunks, db, user_id, embs[0])
+    short_kb = chunks[0][:220] if chunks else ""
+    limit_note = (
+        "under 180 chars, punchy, no quotes"
+        if item.platform == "x" and not item.isDM
+        else "2-3 concise professional sentences"
+    )
+    system_prompt = (
+        f"Write ONLY the reply text from an engineer ({goals[:80] or 'AI & backend'}) TO {item.author} in {limit_note}. "
+        "Do not echo or repeat the tweet. No JSON, no labels, no surrounding quotes."
+    )
+    user_prompt = (
+        f"Author: {item.author}\n"
+        f"Post: {item.text[:360]}\n"
+        f"My background: {short_kb}"
+    )
+    max_tokens = 140 if item.platform == "x" and not item.isDM else 220
+
+    async def event_gen():
+        yield _sse_event("start", {"itemId": item.id, "provider": llm.active_provider})
+        parts: list[str] = []
+        try:
+            async for delta in llm.stream_text(system_prompt, user_prompt, max_tokens=max_tokens):
+                parts.append(delta)
+                yield _sse_event("token", {"delta": delta})
+        except (APIConnectionError, APITimeoutError):
+            detail = (
+                f"Local LLM server unreachable at {settings.local_llm_base_url}. "
+                "Run bash scripts/start-local-llm.sh or switch provider to OpenRouter."
+                if llm.is_local_only
+                else "Upstream LLM timed out while streaming reply."
+            )
+            yield _sse_event("error", {"detail": detail})
+            return
+        except RateLimitError as exc:
+            yield _sse_event("error", {"detail": f"LLM provider rate limit exceeded: {str(exc)[:180]}"})
+            return
+        except Exception as exc:
+            yield _sse_event("error", {"detail": str(exc)[:180] or "Streaming failed"})
+            return
+
+        final_text = "".join(parts).strip()
+        if len(final_text) >= 2 and final_text[0] == final_text[-1] and final_text[0] in ('"', "'"):
+            final_text = final_text[1:-1].strip()
+        if not final_text:
+            yield _sse_event("error", {"detail": "Model returned an empty reply"})
+            return
+
+        score = 8 if item.isDM else max(body.minScore, 7)
+        draft = DraftResult(
+            itemId=item.id,
+            platform=item.platform,
+            score=score,
+            summaryBullets=None,
+            searchCitations=[],
+            draftText=final_text,
+            confidence=score,
+            isControversialOrMeme=False,
+        )
+        await asyncio.to_thread(_save_generated_suggestions, db, user_id, [(item, draft)])
+        yield _sse_event("done", {"draft": draft.model_dump()})
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/process-batch", response_model=BatchProcessResponse)
