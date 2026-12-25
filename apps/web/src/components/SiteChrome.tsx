@@ -256,7 +256,7 @@ export function SiteChrome({ children }: { children: ReactNode }) {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <span className="footer-brand">Digital Twin — Intentional Social Craft</span>
+          <span className="footer-brand">Digital Twin · Intentional Social Craft</span>
           <div className="footer-links">
             {isGuest && (
               <>

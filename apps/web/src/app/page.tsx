@@ -103,7 +103,7 @@ export default function HomePage() {
                 <span className="lp-dot lp-dot--g" />
               </div>
               <span className="lp-body" style={{ fontSize: 12, letterSpacing: '0.6px', color: '#9ca3af' }}>
-                digitaltwin.app — Live X &amp; LinkedIn Copilot
+                digitaltwin.app · Live X &amp; LinkedIn Copilot
               </span>
               <span className="lp-pill-tag">v0.1 · Local RAG</span>
             </div>
@@ -122,17 +122,10 @@ export default function HomePage() {
                     Turn Silent Scrolling Into Compounding Profile Growth.
                   </h1>
                   <p className="lp-lead lp-anim-enter lp-delay-3">
-                    Posting once a week rarely gets noticed. Leaving thoughtful, technically grounded replies on the right conversations every day puts your profile directly in front of founders, engineers, and peers—without spending two hours stuck in blank reply boxes.
+                    Posting once a week rarely gets noticed. Leaving thoughtful, technically grounded replies on the right conversations every day puts your profile directly in front of founders, engineers, and peers, without spending two hours stuck in blank reply boxes.
                   </p>
 
                   <div className="cta-row lp-anim-enter lp-delay-4">{renderPrimaryActions()}</div>
-
-                  <div className="lp-chip-row lp-anim-enter lp-delay-5">
-                    <span className="lp-chip">Right-of-Tweet Glass Overlay</span>
-                    <span className="lp-chip">768-Dim Local BGE RAG</span>
-                    <span className="lp-chip">Anti-Echo Voice Match</span>
-                    <span className="lp-chip">Full Profile Audit Trail</span>
-                  </div>
                 </div>
 
                 {/* Live Auto-Scrolling X Feed & Streaming Reply Demo */}
@@ -149,7 +142,7 @@ export default function HomePage() {
           <div style={{ maxWidth: 740, marginBottom: 32 }}>
             <div className="lp-eyebrow">Why Growth Stalls · Bottleneck Analysis</div>
             <h2 className="lp-h2">
-              The networking bottleneck isn&apos;t your skill—it&apos;s reply friction.
+              The networking bottleneck isn&apos;t your skill. It&apos;s reply friction.
             </h2>
             <p className="lp-body" style={{ fontSize: 15 }}>
               Most builders already have strong projects and sharp opinions, yet stay invisible on X and LinkedIn because turning a feed scroll into authentic conversation breaks under daily time pressure.
@@ -164,7 +157,7 @@ export default function HomePage() {
                 <li className="lp-list-item">
                   <div className="lp-list-title">01 · Context-Switch Tax (~15 Min Per Good Reply)</div>
                   <p className="lp-body">
-                    Reading a thread, recalling a relevant metric from your repo, and drafting a non-generic response takes minutes per post—so you close the tab after commenting zero times.
+                    Reading a thread, recalling a relevant metric from your repo, and drafting a non-generic response takes minutes per post, so you close the tab after commenting zero times.
                   </p>
                 </li>
                 <li className="lp-list-item">
@@ -176,7 +169,7 @@ export default function HomePage() {
                 <li className="lp-list-item">
                   <div className="lp-list-title">03 · Generic AI Wrappers Ruin Credibility</div>
                   <p className="lp-body">
-                    Stock bots emit hollow fluff (&ldquo;Great insight! Let&apos;s delve into this game-changer!&rdquo;) or echo the author&apos;s tweet back—getting ignored or muted instead of clicked.
+                    Stock bots emit hollow fluff (&ldquo;Great insight! Let&apos;s delve into this game-changer!&rdquo;) or echo the author&apos;s tweet back, getting ignored or muted instead of clicked.
                   </p>
                 </li>
               </ul>
@@ -189,7 +182,7 @@ export default function HomePage() {
                 <li className="lp-list-item">
                   <div className="lp-list-title">01 · Draggable Right-of-Tweet Overlay (&lt;3s Per Post)</div>
                   <p className="lp-body">
-                    As you scroll X or LinkedIn, Digital Twin extracts full thread + quote-tweet context and docks a tailored, editable comment card right beside each post—ready to inject or post in 1 click.
+                    As you scroll X or LinkedIn, Digital Twin extracts full thread + quote-tweet context and docks a tailored, editable comment card right beside each post, ready to inject or post in 1 click.
                   </p>
                 </li>
                 <li className="lp-list-item">
@@ -262,7 +255,7 @@ export default function HomePage() {
               <div className="lp-step-num">04</div>
               <h3 className="lp-h3">Inbound Followers &amp; DMs</h3>
               <p className="lp-body">
-                Higher profile views turn passive impressions into organic followers, hiring outreach, and high-signal DM conversations—all tracked in your archive.
+                Higher profile views turn passive impressions into organic followers, hiring outreach, and high-signal DM conversations, all tracked in your archive.
               </p>
             </article>
           </div>
@@ -311,7 +304,7 @@ export default function HomePage() {
               <div className="lp-eyebrow">Step 02 · Style Match</div>
               <h3 className="lp-h3">Voice Fingerprint</h3>
               <p className="lp-body">
-                Paste 10–20 real posts to extract sentence length, technical density, casing, and forbidden words—and refine those rules anytime directly inside your Profile section.
+                Paste 10–20 real posts to extract sentence length, technical density, casing, and forbidden words, and refine those rules anytime directly inside your Profile section.
               </p>
             </div>
 
@@ -345,7 +338,7 @@ export default function HomePage() {
                     {isGuest
                       ? 'Create an account or sign in to complete your one-time calibration and sync the hoverable extension.'
                       : isOnboardingRequired
-                        ? 'Your account is ready—complete your one-time onboarding to activate personalized RAG and voice drafting.'
+                        ? 'Your account is ready. Complete your one-time onboarding to activate personalized RAG and voice drafting.'
                         : 'Your Digital Twin is live. Open your dashboard archive or update your profile calibration anytime.'}
                   </p>
                 </div>

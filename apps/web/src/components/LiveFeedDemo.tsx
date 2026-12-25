@@ -29,7 +29,7 @@ const DEMO_FEED: DemoItem[] = [
     kind: 'tech',
     score: 9,
     reply:
-      'Hit the same wall with 768-dim BGE — pre-filtering by user_id before HNSW scan cut our p95 ~60%. Happy to share the index config.',
+      'Hit the same wall with 768-dim BGE. Pre-filtering by user_id before HNSW scan cut our p95 ~60%. Happy to share the index config.',
   },
   {
     id: '2',
@@ -61,7 +61,7 @@ const DEMO_FEED: DemoItem[] = [
     name: 'Daily Codes',
     handle: '@promo_drop',
     time: '3m',
-    text: 'MERRY CHRISTMAS! Giveaway key: FDJN5-VWGNL-AJQYD — RT to win!',
+    text: 'MERRY CHRISTMAS! Giveaway key: FDJN5-VWGNL-AJQYD. RT to win!',
     stats: { replies: '42', reposts: '88', likes: '110', views: '4.1k' },
     kind: 'noise',
   },
@@ -218,7 +218,7 @@ export function LiveFeedDemo() {
               <p className="xsim-ext-skip-note">
                 {current.kind === 'ad'
                   ? 'Promoted post blocked before drafting.'
-                  : 'Filtered out — tech & builder posts only.'}
+                  : 'Filtered out: tech & builder posts only.'}
               </p>
               <span className="xsim-ext-foot-note">0 credits · Auto-skipped</span>
             </div>
