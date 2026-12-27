@@ -102,6 +102,7 @@ function OverlayAppInner({
 }: OverlayAppProps) {
   const [panel, setPanel] = useState<PanelState | null>(null);
   const [showDrawer, setShowDrawer] = useState(false);
+  const [showQueueDrop, setShowQueueDrop] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [whyOpen, setWhyOpen] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -467,6 +468,23 @@ function OverlayAppInner({
   };
 
   const needsReauth = Boolean(panel?.lastError && /401|expired|token/i.test(panel.lastError));
+  const totalTracked = pendingIds.length + queue.length;
+
+  const jumpToTweet = (itemId: string, fallbackUrl?: string) => {
+    const domMap = getVisibleElements();
+    const el = domMap.get(itemId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      onHoverItem(itemId);
+      if (!overlayEnabled) {
+        updateSettings({ type: 'UPDATE_SETTINGS', ui: { overlayEnabled: true } });
+      }
+      return;
+    }
+    if (fallbackUrl) {
+      window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   return (
     <div className={`dt-layer ${overlayTheme === 'light' ? 'dt-theme-light' : ''}`}>
@@ -855,6 +873,107 @@ function OverlayAppInner({
           </div>
         )}
 
+        {showQueueDrop && (
+          <div className="dt-drawer dt-queue-drop">
+            <div className="dt-row" style={{ marginBottom: 4 }}>
+              <strong className="dt-drawer-title">
+                Active Queue ({totalTracked})
+              </strong>
+              <button
+                type="button"
+                className="dt-why-btn"
+                onClick={() => setShowQueueDrop(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            {totalTracked === 0 ? (
+              <div className="dt-drop-empty">
+                No posts drafted yet. Scroll X or click Scan.
+              </div>
+            ) : (
+              <div className="dt-drop-list">
+                {pendingIds.map((id) => {
+                  const meta = pendingMeta[id];
+                  const who = meta?.handle || meta?.author || id;
+                  const sText = streamingDrafts[id] ?? '';
+                  return (
+                    <div
+                      key={`q-pending-${id}`}
+                      className="dt-drop-item dt-drop-item--live"
+                      onClick={() => jumpToTweet(id)}
+                      title="Click to jump to tweet"
+                    >
+                      <div className="dt-row">
+                        <span className="dt-live-badge">
+                          <span className="dt-live-dot" />
+                          {sText ? 'Streaming' : 'Drafting'}
+                        </span>
+                        <span className="dt-handle">{who}</span>
+                      </div>
+                      <p className="dt-drop-preview">
+                        {sText ? `${sText.slice(0, 120)}${sText.length > 120 ? '…' : ''}` : 'Generating reply…'}
+                      </p>
+                    </div>
+                  );
+                })}
+
+                {queue.map((entry) => {
+                  const draftTxt = edits[entry.item.id] ?? entry.draft.draftText;
+                  const who = entry.item.authorHandle || entry.item.author;
+                  return (
+                    <div key={`q-ready-${entry.item.id}`} className="dt-drop-item">
+                      <div
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => jumpToTweet(entry.item.id, entry.item.url)}
+                        title="Click to jump to tweet"
+                      >
+                        <div className="dt-row">
+                          <span className={`dt-score ${entry.draft.score >= 7 ? 'dt-score--high' : ''}`}>
+                            {entry.draft.score}/10
+                          </span>
+                          <span className="dt-handle">{who}</span>
+                        </div>
+                        <p className="dt-drop-preview">
+                          {draftTxt.slice(0, 120)}
+                          {draftTxt.length > 120 ? '…' : ''}
+                        </p>
+                      </div>
+                      <div className="dt-row" style={{ marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="dt-why-btn"
+                          onClick={() => jumpToTweet(entry.item.id, entry.item.url)}
+                        >
+                          Jump ↗
+                        </button>
+                        <div className="dt-btns">
+                          <button
+                            type="button"
+                            className="dt-btn"
+                            onClick={() => handleDismiss(entry.item.id)}
+                          >
+                            Skip
+                          </button>
+                          <button
+                            type="button"
+                            className="dt-btn dt-btn-primary"
+                            disabled={busyId === entry.item.id || !draftTxt.trim()}
+                            onClick={() => handleAction(entry, true)}
+                          >
+                            {busyId === entry.item.id ? 'Posting…' : 'Post'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         <div
           className="dt-hud"
           title="Drag anywhere (double-click grip to reset)"
@@ -895,7 +1014,23 @@ function OverlayAppInner({
           >
             {overlayEnabled ? 'Hide' : 'Show'}
           </button>
-          <button className="dt-btn" onClick={() => setShowDrawer((v) => !v)}>
+          <button
+            className="dt-btn"
+            title="Show all drafted & streaming posts"
+            onClick={() => {
+              setShowQueueDrop((v) => !v);
+              setShowDrawer(false);
+            }}
+          >
+            {showQueueDrop ? '▴' : '▾'} {totalTracked}
+          </button>
+          <button
+            className="dt-btn"
+            onClick={() => {
+              setShowDrawer((v) => !v);
+              setShowQueueDrop(false);
+            }}
+          >
             {showDrawer ? 'Close' : '⚙'}
           </button>
         </div>

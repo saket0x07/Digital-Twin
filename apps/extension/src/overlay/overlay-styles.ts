@@ -553,4 +553,44 @@ export const OVERLAY_STYLES = `
   vertical-align: -2px;
   animation: dt-blink 0.9s steps(1) infinite;
 }
+
+.dt-queue-drop {
+  width: 310px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.dt-drop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dt-drop-item {
+  border: 1px solid var(--dt-border);
+  background: var(--dt-bg);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dt-drop-item--live {
+  border-left: 3px solid var(--dt-text);
+  cursor: pointer;
+}
+
+.dt-drop-preview {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--dt-text);
+  word-break: break-word;
+}
+
+.dt-drop-empty {
+  font-size: 12px;
+  color: var(--dt-muted);
+  padding: 8px 0;
+}
 `;

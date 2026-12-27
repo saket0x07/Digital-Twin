@@ -48,6 +48,7 @@ export type ExtensionMessage =
   | { type: 'REGENERATE_DRAFT'; item: NormalizedSocialItem; toneHint?: string }
   | { type: 'APPROVE_DRAFT'; itemId: string; finalText: string; submit?: boolean }
   | { type: 'DISMISS_DRAFT'; itemId: string }
+  | { type: 'POST_FROM_DASHBOARD'; platform: PlatformId; itemId: string; itemUrl: string; finalText: string }
   | { type: 'INJECT_REPLY'; itemId: string; text: string; simulateTyping?: boolean; submit?: boolean }
   | { type: 'APPLY_SELECTORS'; selectors: Partial<Record<PlatformId, Record<string, string>>> };
 

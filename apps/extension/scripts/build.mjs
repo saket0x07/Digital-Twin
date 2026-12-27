@@ -35,6 +35,7 @@ await esbuild.build({
 await esbuild.build({
   entryPoints: {
     content: path.join(rootDir, 'src/content/index.ts'),
+    'dashboard-bridge': path.join(rootDir, 'src/content/dashboard-bridge.ts'),
   },
   outdir: distDir,
   bundle: true,

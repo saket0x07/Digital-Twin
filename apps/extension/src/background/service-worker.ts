@@ -801,6 +801,90 @@ chrome.runtime.onMessage.addListener(
       return true;
     }
 
+    if (msg.type === 'POST_FROM_DASHBOARD') {
+      (async () => {
+        await ready;
+        const tweetMatch =
+          msg.itemUrl.match(/\/status\/(\d+)/) ||
+          (/^\d+$/.test(msg.itemId) ? [msg.itemId, msg.itemId] : null);
+        if (msg.platform !== 'x' || !tweetMatch) {
+          sendResponse({ ok: false, error: 'Direct background post currently supports X tweets only' });
+          return;
+        }
+        const tweetId = tweetMatch[1];
+        const intentUrl = `https://x.com/intent/tweet?in_reply_to=${tweetId}&text=${encodeURIComponent(msg.finalText)}`;
+        const tempTab = await chrome.tabs.create({ url: intentUrl, active: false });
+        if (tempTab.id === undefined) {
+          sendResponse({ ok: false, error: 'Could not open background X composer tab' });
+          return;
+        }
+        const tempTabId = tempTab.id;
+        try {
+          // Wait for X composer page to finish initial navigation
+          await new Promise<void>((resolve) => {
+            const timeout = setTimeout(() => {
+              chrome.tabs.onUpdated.removeListener(onUpdated);
+              resolve();
+            }, 9000);
+            const onUpdated = (tabId: number, info: chrome.tabs.TabChangeInfo) => {
+              if (tabId === tempTabId && info.status === 'complete') {
+                clearTimeout(timeout);
+                chrome.tabs.onUpdated.removeListener(onUpdated);
+                resolve();
+              }
+            };
+            chrome.tabs.onUpdated.addListener(onUpdated);
+          });
+
+          const results = await chrome.scripting.executeScript({
+            target: { tabId: tempTabId },
+            func: async () => {
+              const findSend = () => {
+                const selectors = [
+                  '[role="dialog"] [data-testid="tweetButton"]',
+                  '[aria-modal="true"] [data-testid="tweetButton"]',
+                  '[data-testid="tweetButton"]',
+                  '[data-testid="tweetButtonInline"]',
+                ];
+                for (const sel of selectors) {
+                  const btn = document.querySelector<HTMLButtonElement>(sel);
+                  if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+                    return btn;
+                  }
+                }
+                return null;
+              };
+              const deadline = Date.now() + 9000;
+              while (Date.now() < deadline) {
+                const btn = findSend();
+                if (btn) {
+                  btn.click();
+                  await new Promise((r) => setTimeout(r, 1800));
+                  return { ok: true };
+                }
+                await new Promise((r) => setTimeout(r, 250));
+              }
+              return { ok: false, error: 'Reply button did not become ready on X' };
+            },
+          });
+
+          const outcome = (results?.[0]?.result as { ok?: boolean; error?: string } | undefined) ?? {
+            ok: false,
+            error: 'No response from X composer script',
+          };
+          sendResponse({ ok: Boolean(outcome.ok), error: outcome.error });
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : 'Background post failed',
+          });
+        } finally {
+          chrome.tabs.remove(tempTabId).catch(() => {});
+        }
+      })();
+      return true;
+    }
+
     if (msg.type === 'APPROVE_DRAFT') {
       const senderTabId = sender.tab?.id ?? tabByItem.get(msg.itemId) ?? lastFocusedSocialTabId;
       ready.then(async () => {
