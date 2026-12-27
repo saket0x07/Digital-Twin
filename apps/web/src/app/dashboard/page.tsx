@@ -58,6 +58,15 @@ function safeHttpUrl(raw: string | null | undefined): string | null {
   }
 }
 
+function extractTweetId(itemUrl: string | null | undefined, itemId?: string): string | null {
+  if (itemUrl) {
+    const match = itemUrl.match(/\/status\/(\d+)/);
+    if (match) return match[1];
+  }
+  if (itemId && /^\d+$/.test(itemId)) return itemId;
+  return null;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const {
@@ -79,6 +88,173 @@ export default function DashboardPage() {
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [retryingSession, setRetryingSession] = useState(false);
+  const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
+  const [postingId, setPostingId] = useState<string | null>(null);
+  const [actionToast, setActionToast] = useState('');
+
+  const logDashboardAction = async (
+    row: ActivityRow,
+    nextStatus: 'approved' | 'edited_and_approved' | 'dismissed',
+    finalText?: string,
+  ) => {
+    const itemId = row.item_id || row.id;
+    const safeUrl = safeHttpUrl(row.item_url) || '';
+    const bullets =
+      Array.isArray(row.summary_bullets) && row.summary_bullets.length === 2
+        ? [row.summary_bullets[0], row.summary_bullets[1]]
+        : null;
+
+    try {
+      const res = await fetch('/api/backend/agent/log-action', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({
+          platform: row.platform === 'linkedin' ? 'linkedin' : 'x',
+          itemId,
+          itemUrl: safeUrl,
+          isDM: Boolean(row.is_dm),
+          relevanceScore: Math.min(10, Math.max(1, Number(row.relevance_score) || 7)),
+          mode: row.mode === 'autopilot' ? 'autopilot' : 'copilot',
+          status: nextStatus,
+          draftText: row.draft_text || '',
+          finalText: finalText ?? null,
+          searchUsed: Boolean(row.search_used),
+          visionUsed: Boolean(row.vision_used),
+          authorName: row.author_name || null,
+          authorHandle: row.author_handle || null,
+          postText: row.post_text || null,
+          summaryBullets: bullets,
+        }),
+      });
+      if (!res.ok) {
+        setActionToast(`Could not update record (${res.status})`);
+        return;
+      }
+    } catch {
+      setActionToast('Backend unreachable — action opened in new tab only.');
+    }
+
+    const nowIso = new Date().toISOString();
+    setLogs((prev) =>
+      prev.map((item) =>
+        item.id === row.id
+          ? {
+              ...item,
+              status: nextStatus,
+              final_text: finalText ?? item.final_text,
+              updated_at: nowIso,
+            }
+          : item,
+      ),
+    );
+  };
+
+  const tryExtensionDirectPost = (
+    row: ActivityRow,
+    finalText: string,
+  ): Promise<{ ok: boolean; error?: string } | null> =>
+    new Promise((resolve) => {
+      const requestId = `dt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const timer = window.setTimeout(() => {
+        window.removeEventListener('message', onMsg);
+        resolve(null);
+      }, 20000);
+      const onMsg = (event: MessageEvent) => {
+        if (event.source !== window) return;
+        const data = event.data as {
+          source?: string;
+          type?: string;
+          requestId?: string;
+          ok?: boolean;
+          error?: string;
+        } | null;
+        if (
+          data?.source === 'dt-extension' &&
+          data.type === 'DT_POST_RESULT' &&
+          data.requestId === requestId
+        ) {
+          window.clearTimeout(timer);
+          window.removeEventListener('message', onMsg);
+          resolve({ ok: Boolean(data.ok), error: data.error });
+        }
+      };
+      window.addEventListener('message', onMsg);
+      window.postMessage(
+        {
+          source: 'dt-dashboard',
+          type: 'DT_POST_FROM_DASHBOARD',
+          requestId,
+          platform: row.platform === 'linkedin' ? 'linkedin' : 'x',
+          itemId: row.item_id || row.id,
+          itemUrl: safeHttpUrl(row.item_url) || '',
+          finalText,
+        },
+        '*',
+      );
+    });
+
+  const handlePostFromDashboard = async (row: ActivityRow) => {
+    const baseDraft = (row.draft_text ?? '').trim();
+    const finalText = (draftEdits[row.id] ?? row.draft_text ?? '').trim();
+    if (!finalText) return;
+
+    setPostingId(row.id);
+    setActionToast('');
+
+    try {
+      await navigator.clipboard?.writeText(finalText);
+    } catch {
+      // Clipboard optional
+    }
+
+    const isEdited = finalText !== baseDraft;
+
+    // 1. Try silent direct background post via the Digital Twin Chrome extension
+    if (row.platform === 'x') {
+      const bridgeRes = await tryExtensionDirectPost(row, finalText);
+      if (bridgeRes?.ok) {
+        await logDashboardAction(row, isEdited ? 'edited_and_approved' : 'approved', finalText);
+        setActionToast('✓ Posted directly to X from dashboard.');
+        setPostingId(null);
+        return;
+      }
+      if (bridgeRes && !bridgeRes.ok) {
+        setActionToast(`Direct post failed (${bridgeRes.error || 'unknown'}). Opened X composer as fallback.`);
+      }
+    }
+
+    // 2. Fallback: open prefilled intent composer if extension bridge isn't reloaded yet
+    const safeUrl = safeHttpUrl(row.item_url);
+    let targetUrl: string | null = safeUrl;
+    if (row.platform === 'x') {
+      const tweetId = extractTweetId(safeUrl, row.item_id);
+      if (tweetId) {
+        targetUrl = `https://x.com/intent/tweet?in_reply_to=${tweetId}&text=${encodeURIComponent(finalText)}`;
+      }
+    }
+
+    if (targetUrl) {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    }
+
+    await logDashboardAction(row, isEdited ? 'edited_and_approved' : 'approved', finalText);
+    setActionToast(
+      row.platform === 'x'
+        ? 'Reload extension once for silent direct posting. Opened X composer as fallback.'
+        : 'Copied comment to clipboard & opened LinkedIn post.',
+    );
+    setPostingId(null);
+  };
+
+  const handleSkipFromDashboard = async (row: ActivityRow) => {
+    setPostingId(row.id);
+    setActionToast('');
+    await logDashboardAction(row, 'dismissed');
+    setPostingId(null);
+  };
 
   useEffect(() => {
     if (status === 'unauthenticated') {
@@ -537,6 +713,12 @@ export default function DashboardPage() {
             ))}
           </div>
 
+          {actionToast && (
+            <div className="inline-alert" role="status" style={{ marginTop: 0, marginBottom: 16 }}>
+              {actionToast}
+            </div>
+          )}
+
           {filteredLogs.length === 0 ? (
             <div className="panel-box-alt">
               <p style={{ margin: 0, color: 'var(--neutral-1)' }}>
@@ -610,12 +792,61 @@ export default function DashboardPage() {
                             </span>
                           )}
                         </td>
-                        <td style={{ maxWidth: 260 }}>
-                          {row.draft_text || <span style={{ color: 'var(--neutral-1)' }}>—</span>}
+                        <td style={{ maxWidth: 280 }}>
+                          {row.status === 'suggested' || row.status === 'queued' ? (
+                            <textarea
+                              rows={3}
+                              value={draftEdits[row.id] ?? row.draft_text ?? ''}
+                              onChange={(e) =>
+                                setDraftEdits((prev) => ({
+                                  ...prev,
+                                  [row.id]: e.target.value,
+                                }))
+                              }
+                              style={{
+                                margin: 0,
+                                fontSize: 13,
+                                padding: '8px 10px',
+                                lineHeight: 1.4,
+                              }}
+                              aria-label={`Edit comment for ${row.author_handle || row.author_name || 'post'}`}
+                            />
+                          ) : (
+                            row.draft_text || <span style={{ color: 'var(--neutral-1)' }}>—</span>
+                          )}
                         </td>
                         <td style={{ maxWidth: 240 }}>
                           {row.final_text ? (
                             <span>{row.final_text}</span>
+                          ) : row.status === 'suggested' || row.status === 'queued' ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    postingId === row.id ||
+                                    !(draftEdits[row.id] ?? row.draft_text ?? '').trim()
+                                  }
+                                  style={{ height: 34, padding: '0 16px', fontSize: 13 }}
+                                  onClick={() => void handlePostFromDashboard(row)}
+                                >
+                                  {postingId === row.id ? 'Posting…' : 'Post ↵'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-sm-outline"
+                                  disabled={postingId === row.id}
+                                  onClick={() => void handleSkipFromDashboard(row)}
+                                >
+                                  Skip
+                                </button>
+                              </div>
+                              <span style={{ color: 'var(--neutral-1)', fontSize: 11 }}>
+                                {row.platform === 'x'
+                                  ? 'Posts directly via extension & logs'
+                                  : 'Copies reply & opens LinkedIn post'}
+                              </span>
+                            </div>
                           ) : (
                             <span style={{ color: 'var(--neutral-1)' }}>Not posted</span>
                           )}
