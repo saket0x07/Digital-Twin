@@ -260,9 +260,17 @@ _TECH_BUILDER_RE = re.compile(
 
 
 def _should_skip_non_tech_or_ad(item: NormalizedSocialItem) -> str | None:
-    """Fast deterministic gate: skip ads, giveaways, memes, and non-tech feed noise."""
+    """Fast deterministic gate: skip ads, giveaways, memes, bare teasers, and non-tech feed noise."""
     if item.isDM:
         return None
+    text_stripped = item.text.strip()
+    # Skip bare thread-teaser / engagement-bait posts with no substance (e.g. "List of projects 👇")
+    if len(text_stripped) < 60 and (
+        text_stripped.endswith("👇")
+        or text_stripped.endswith("🧵")
+        or re.search(r"^(list of|here are|top \d+|bookmark this)\b", text_stripped, flags=re.IGNORECASE)
+    ):
+        return "teaser_post"
     combined = f"{item.author} {item.authorHandle or ''} {item.text} {' '.join(item.threadContext or [])}"
     if _AD_OR_SPAM_RE.search(combined):
         return "ad_or_unwanted"
@@ -359,8 +367,7 @@ async def process_one_stream(
     chunks = await asyncio.to_thread(_fetch_chunks, db, user_id, embs[0])
     short_kb = chunks[0][:220] if chunks else ""
     identity_parts: list[str] = []
-    if identity["full_name"]:
-        identity_parts.append(f"Name: {identity['full_name']}")
+    # Do NOT pass the user's own name into small-model prompts to prevent addressing the author by the user's name.
     if identity["headline"]:
         identity_parts.append(f"Role: {identity['headline']}")
     if identity["company"]:
@@ -373,7 +380,7 @@ async def process_one_stream(
         identity_parts.append(f"GitHub: {identity['github_url']}")
     if identity["portfolio_url"]:
         identity_parts.append(f"Portfolio: {identity['portfolio_url']}")
-    identity_line = " | ".join(identity_parts) or "Use only verified background below; do not mention any name."
+    identity_line = " | ".join(identity_parts) or "Use only verified background below."
 
     limit_note = (
         "1 short, natural, direct comment (under 140 chars)"
@@ -381,16 +388,17 @@ async def process_one_stream(
         else "2 concise first-person sentences"
     )
     system_prompt = (
-        f"You are replying in the comments on behalf of the user TO {item.author}. "
-        f"Write {limit_note} that directly matches the post's intent — short, casual, zero fluff, zero emojis unless natural. "
-        "NEVER summarize, paraphrase, list, or repeat the tweet.\n"
+        f"You are replying in the comments TO {item.author}. "
+        f"Write {limit_note} matching the post's intent — short, casual, zero fluff, zero greetings with names. "
+        "NEVER summarize, paraphrase, list, or repeat the tweet. "
+        "NEVER address the author as 'Hey <name>' or invent companies/projects.\n"
         "Match the user's real reply style:\n"
         "- Hiring (no link): 'where\\'s the application link??' or 'Interested, where to apply?'\n"
         "- Hiring (asks what you built): share 1 real project from Verified background + 'Would love to build and learn from you!'\n"
         "- Hiring (vague role): 'What\\'s the job role?' or 'wanted to know more about the opportunity'\n"
         "- Connect / collab: 'Let\\'s connect!' or 'Let\\'s talk!!'\n"
         "- Satire / joke / tech take: 1 sharp casual reaction or specific question.\n"
-        f"Real user info (NEVER invent fake names/companies/cities): {identity_line}. "
+        f"Verified background: {identity_line}. "
         "Output ONLY the reply text. No quotes, no labels."
     )
     user_prompt = (
@@ -439,6 +447,15 @@ async def process_one_stream(
         final_text = "".join(parts).strip()
         if len(final_text) >= 2 and final_text[0] == final_text[-1] and final_text[0] in ('"', "'"):
             final_text = final_text[1:-1].strip()
+        # Strip accidental "Hey Gupta, ..." / self-name greetings leaked by small local models
+        own_name_parts = [p for p in identity["full_name"].split() if len(p) >= 3]
+        for part in own_name_parts:
+            final_text = re.sub(
+                rf"^(?:hey|hi|hello)\s+{re.escape(part)}[,!.\s]+",
+                "",
+                final_text,
+                flags=re.IGNORECASE,
+            ).strip()
         if not final_text:
             yield _sse_event("error", {"detail": "Model returned an empty reply"})
             return
